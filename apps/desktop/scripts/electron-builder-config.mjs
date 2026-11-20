@@ -178,6 +178,9 @@ export function createElectronBuilderConfig(
   let dshDestination
   let windowsCode = []
   const unpack = ['**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
+    // The whole @trycua tree must live next to app.asar: the patched callerUrl resolves the platform
+    // package from app.asar.unpacked, which needs its package.json as well as the native binaries.
+    '**/node_modules/@trycua/**',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`]
   const windowsSigner = packagesWindows && !unsigned
     ? createWindowsTokenSigner({
@@ -354,6 +357,10 @@ export function createElectronBuilderConfig(
       // override never changes the runtime descriptor.
       await verifyDesktopRuntime(buildPaths.dsh,
         preparedRuntimeVersion ?? declaredVersion, { platform: resolvedPlatform, arch: resolvedArch })
+      // D-30: the native driver opens its Rust library with dlopen, which asar redirection does not
+      // cover, so the unpacked tree and the patched callerUrl are packaging requirements.
+      const { verifyComputerUsePackage } = await import('./verify-computer-use-package.mjs')
+      verifyComputerUsePackage(resourcesDir, { platform: resolvedPlatform, arch: resolvedArch })
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
