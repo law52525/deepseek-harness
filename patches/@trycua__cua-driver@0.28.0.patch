@@ -1,0 +1,45 @@
+diff --git a/dist/native/cua_driver_contract-ffi.js b/dist/native/cua_driver_contract-ffi.js
+index 15b4b1e5b637aef17e22fd20491d6c289e94b0bb..1ba187c2107ce9aa890b214f9c3c028c769cae26 100644
+--- a/dist/native/cua_driver_contract-ffi.js
++++ b/dist/native/cua_driver_contract-ffi.js
+@@ -282,7 +282,9 @@ const getter = () => {
+     if (!_nativeModule) {
+         const libPath = resolveLibPath({
+             crateName: "cua_driver_sdk",
+-            callerUrl: import.meta.url,
++            // D-30：Electron 打包后 import.meta.url 落在 app.asar 内，而 .dylib 由 Rust 侧
++            // dlopen，不经过 Electron 的 asar 重定向 → errno=20。改指向 unpacked 同路径。
++            callerUrl: import.meta.url.replace('.asar/', '.asar.unpacked/'),
+             npmPackageBase: "@trycua/cua-driver-",
+             tripleStyle: "node",
+         });
+diff --git a/dist/native/cua_driver_sdk-ffi.js b/dist/native/cua_driver_sdk-ffi.js
+index 9dd3dc7571f0060e1dba29e65092a438157be85a..d08bd379df8ab6c6ae39c33f05cd65b4855a507f 100644
+--- a/dist/native/cua_driver_sdk-ffi.js
++++ b/dist/native/cua_driver_sdk-ffi.js
+@@ -1608,7 +1608,9 @@ const getter = () => {
+     if (!_nativeModule) {
+         const libPath = resolveLibPath({
+             crateName: "cua_driver_sdk",
+-            callerUrl: import.meta.url,
++            // D-30：Electron 打包后 import.meta.url 落在 app.asar 内，而 .dylib 由 Rust 侧
++            // dlopen，不经过 Electron 的 asar 重定向 → errno=20。改指向 unpacked 同路径。
++            callerUrl: import.meta.url.replace('.asar/', '.asar.unpacked/'),
+             npmPackageBase: "@trycua/cua-driver-",
+             tripleStyle: "node",
+         });
+diff --git a/dist/native/node-runtime.js b/dist/native/node-runtime.js
+index 55ab567901e59e09f73fd0c2a9c7cb6c290c7efe..cb8288261a2fe36fd5fcc7a248aadf31ad05df84 100644
+--- a/dist/native/node-runtime.js
++++ b/dist/native/node-runtime.js
+@@ -25,7 +25,9 @@ const FfiType = {
+ };
+ const sdkLibrary = resolveLibPath({
+     crateName: "cua_driver_sdk",
+-    callerUrl: import.meta.url,
++    // D-30：Electron 打包后 import.meta.url 落在 app.asar 内，而 .dylib 由 Rust 侧
++    // dlopen，不经过 Electron 的 asar 重定向 → errno=20。改指向 unpacked 同路径。
++    callerUrl: import.meta.url.replace('.asar/', '.asar.unpacked/'),
+     npmPackageBase: "@trycua/cua-driver-",
+     tripleStyle: "node",
+ });

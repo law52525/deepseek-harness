@@ -10,6 +10,7 @@ import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from '../scripts/windows-asar-unpack.mjs'
 import { createElectronBuilderConfig } from '../scripts/electron-builder-config.mjs'
+import { COMPUTER_USE_CALLER_URL_FILES, COMPUTER_USE_CALLER_URL_PATCH, computerUsePlatformPackage } from '../scripts/verify-computer-use-package.mjs'
 import { verifyRuntimeArchive } from '../scripts/verify-runtime-archive.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { inventoryDesktopRuntime, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
@@ -99,6 +100,24 @@ async function fixture(external: boolean) {
   const context: BeforePackContext = { packager: new WinPackager(info), arch: Arch.x64,
     appOutDir: dirname(resources), outDir: dirname(resources), electronPlatformName: 'win32', targets: [] }
   return { root, appDir, source, resources, config, context, names }
+}
+
+// D-30: afterPack requires the complete unpacked @trycua tree next to the archive.
+async function installComputerUseStub(resources: string): Promise<void> {
+  const target = computerUsePlatformPackage('win32', 'x64')
+  const modules = join(resources, 'app.asar.unpacked', 'dsh', 'node_modules')
+  const packageDir = join(modules, '@trycua', 'cua-driver')
+  const platformDir = join(modules, '@trycua', `cua-driver-${target.name}`)
+  await mkdir(join(packageDir, 'dist', 'native'), { recursive: true })
+  await mkdir(platformDir, { recursive: true })
+  await writeFile(join(packageDir, 'package.json'), '{}\n')
+  const callerUrl = COMPUTER_USE_CALLER_URL_PATCH.slice('callerUrl: '.length)
+  for (const file of COMPUTER_USE_CALLER_URL_FILES) {
+    await writeFile(join(packageDir, 'dist', 'native', file), `const libPath = resolveLibPath({\n    callerUrl: ${callerUrl},\n})\n`)
+  }
+  await writeFile(join(platformDir, 'package.json'), '{}\n')
+  await writeFile(join(platformDir, 'cua_driver_node_runtime.node'), '')
+  await writeFile(join(platformDir, target.library), '')
 }
 
 async function packageFixture(input: Awaited<ReturnType<typeof fixture>>) {
@@ -195,6 +214,7 @@ it.each([true, false])('validates the real builder hook for unsigned=%s', async 
   input.config.asarUnpack = [...config.asarUnpack]
   await config.beforePack(input.context)
   await packageFixture(input)
+  await installComputerUseStub(input.resources)
   await config.afterPack(input.context)
   if (!unsigned) await config.afterSign(input.context)
   const file = join(input.resources, 'app.asar.unpacked', 'dsh', 'node_modules', 'foo', 'custom.binary')

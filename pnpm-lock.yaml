@@ -14,6 +14,7 @@ patchedDependencies:
   '@electron/osx-sign@1.3.3': 280e7b2816caf01423097d24e79107a66afeb563a348630ce9928ae8499a5861
   '@fortune-sheet/core@1.0.4': 8791a230763dbf853fd65d627c68c31de37209992851377855e16cf08ea70532
   '@fortune-sheet/react@1.0.4': 2932e52e79afcd4ced08cfa123b5eded786c85043da32f622f3e80af6fc96c37
+  '@trycua/cua-driver@0.28.0': 6e8f8f25d874812959fa27193ea5a292324ba55712869c2429a65132e700c829
   '@yao-pkg/pkg@6.21.0': 75891fc22b277c145cafeab83e41baf4a70f5b8fe6dc0801c6a0b922d7ee88c7
   app-builder-lib@26.17.0: b70dc2a2a78ffabb80a4f14fafc7c103237f2b0a207e1f296fa1c1387ea29348
   exceljs@4.4.0: c1bf8ac8f319dab382f08e3a669b715e691d46c703ac5a4163eb383fbedd1d48
@@ -8404,7 +8405,7 @@ importers:
         version: link:../../../vendor/schemastery
       '@trycua/cua-driver':
         specifier: 0.28.0
-        version: 0.28.0
+        version: 0.28.0(patch_hash=6e8f8f25d874812959fa27193ea5a292324ba55712869c2429a65132e700c829)
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -26070,7 +26071,7 @@ snapshots:
   '@trycua/cua-driver-win32-x64-msvc@0.28.0':
     optional: true
 
-  '@trycua/cua-driver@0.28.0':
+  '@trycua/cua-driver@0.28.0(patch_hash=6e8f8f25d874812959fa27193ea5a292324ba55712869c2429a65132e700c829)':
     dependencies:
       '@ubjs/core': 0.31.0-3
       '@ubjs/node': 0.31.0-3

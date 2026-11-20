@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { COMPUTER_USE_CALLER_URL_FILES, COMPUTER_USE_CALLER_URL_PATCH, computerUsePlatformPackage } from '../scripts/verify-computer-use-package.mjs'
 
 const { verifyDesktopRuntime } = vi.hoisted(() => ({
   verifyDesktopRuntime: vi.fn<(root: string, expected: string) => Promise<void>>(async () => undefined),
@@ -21,7 +25,30 @@ const ENVIRONMENT = {
   DOWNLOAD_TEST_RELEASE_ID: '0123456789abcdef0123456789abcdef',
 }
 
-const CONTEXT = { appOutDir: 'out', packager: { getResourcesDir: () => 'out/resources' } }
+const resourcesDir = mkdtempSync(join(tmpdir(), 'd30-packaged-runtime-'))
+afterAll(() => rmSync(resourcesDir, { recursive: true, force: true }))
+
+const CONTEXT = { appOutDir: 'out', packager: { getResourcesDir: () => resourcesDir } }
+
+// D-30: afterPack requires the complete unpacked @trycua tree next to the archive.
+function installComputerUseStub(resources: string): void {
+  const target = computerUsePlatformPackage('win32', 'x64')
+  const modules = join(resources, 'app.asar.unpacked', 'dsh', 'node_modules')
+  const packageDir = join(modules, '@trycua', 'cua-driver')
+  const platformDir = join(modules, '@trycua', `cua-driver-${target.name}`)
+  mkdirSync(join(packageDir, 'dist', 'native'), { recursive: true })
+  mkdirSync(platformDir, { recursive: true })
+  writeFileSync(join(packageDir, 'package.json'), '{}\n')
+  const callerUrl = COMPUTER_USE_CALLER_URL_PATCH.slice('callerUrl: '.length)
+  for (const file of COMPUTER_USE_CALLER_URL_FILES) {
+    writeFileSync(join(packageDir, 'dist', 'native', file), `const libPath = resolveLibPath({\n    callerUrl: ${callerUrl},\n})\n`)
+  }
+  writeFileSync(join(platformDir, 'package.json'), '{}\n')
+  writeFileSync(join(platformDir, 'cua_driver_node_runtime.node'), '')
+  writeFileSync(join(platformDir, target.library), '')
+}
+
+installComputerUseStub(resourcesDir)
 
 /**
  * Run the packaging hook that verifies the bundled runtime.
