@@ -227,23 +227,73 @@ it('reports a failed developer-tool write and allows retry', async () => {
 })
 
 describe('current version', () => {
+  const translate: TriggerContentProps['t'] = (key, params) => {
+    let text = (en as Record<string, string>)[key] ?? key
+    for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
+    return text
+  }
+
   it.each([
     ['Current version: 1.2.3-rc.4', en],
     ['当前版本：1.2.3-rc.4', zh],
   ])('renders the localized release label %s', (expected, dictionary) => {
     vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3-rc.4')
-    const translate: TriggerContentProps['t'] = (key, params) => {
+    const localized: TriggerContentProps['t'] = (key, params) => {
       let text = (dictionary as Record<string, string>)[key] ?? key
       for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
       return text
     }
-    render(<CurrentVersionRow {...kit} t={translate} />)
+    render(<CurrentVersionRow {...kit} t={localized} />)
     expect(screen.getByText(expected)).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('shows the product version before the base version in both locales', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.1-rc.2')
+    vi.stubEnv('DSH_PRODUCT_VERSION', '4.0.8')
+    const view = render(<CurrentVersionRow {...kit} t={translate} />)
+    expect(screen.getByText('Current version: v4.0.8 (0.2.1-rc.2)')).toBeTruthy()
+    view.rerender(<CurrentVersionRow {...kit} t={(key, params) => {
+      let text = (zh as Record<string, string>)[key] ?? key
+      for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
+      return text
+    }} />)
+    expect(screen.getByText('当前版本：v4.0.8 (0.2.1-rc.2)')).toBeTruthy()
+  })
+
+  it('does not double the prefix when the product version already carries one', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.1-rc.2')
+    vi.stubEnv('DSH_PRODUCT_VERSION', 'v4.0.8')
+    render(<CurrentVersionRow {...kit} t={translate} />)
+    expect(screen.getByText('Current version: v4.0.8 (0.2.1-rc.2)')).toBeTruthy()
+    expect(screen.queryByText(/vv/)).toBeNull()
+  })
+
+  it('treats a lone prefix as the whole product label', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.1-rc.2')
+    vi.stubEnv('DSH_PRODUCT_VERSION', 'v')
+    render(<CurrentVersionRow {...kit} t={translate} />)
+    expect(screen.getByText('Current version: v (0.2.1-rc.2)')).toBeTruthy()
+  })
+
+  it('falls back to the base version when no product version is injected', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.1-rc.2')
+    render(<CurrentVersionRow {...kit} t={translate} />)
+    const row = screen.getByText('Current version: 0.2.1-rc.2')
+    expect(row.textContent).not.toContain('undefined')
+    expect(row.textContent).not.toContain('()')
+  })
+
+  it.each(['', '   '])('treats the blank product version %j as not injected', (product) => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.2.1-rc.2')
+    vi.stubEnv('DSH_PRODUCT_VERSION', product)
+    render(<CurrentVersionRow {...kit} t={translate} />)
+    expect(screen.getByText('Current version: 0.2.1-rc.2')).toBeTruthy()
+  })
+
   it('omits the row when a partial build has no version metadata', () => {
     vi.stubEnv('DSH_CLIENT_VERSION', undefined)
+    vi.stubEnv('DSH_PRODUCT_VERSION', '4.0.8')
     const view = render(<CurrentVersionRow {...kit} t={t} />)
     expect(view.container.textContent).toBe('')
   })

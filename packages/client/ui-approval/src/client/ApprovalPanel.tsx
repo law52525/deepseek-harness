@@ -1,7 +1,8 @@
 /** Composer takeover for one pending approval waterfall. */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Button, MarkdownText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ApprovalComposerProps, PendingApproval } from './contract/slots.ts'
+import { approvalMarkdownLabels } from './markdown-labels.ts'
 import css from './ApprovalPanel.module.css'
 
 /**
@@ -29,6 +30,7 @@ function ApprovalFlow({ pending, reason, detail, t }: {
   const active = useRef(true)
   const composing = useRef(false)
   const compositionEnded = useRef(false)
+  const markdownLabels = useMemo(() => approvalMarkdownLabels(t), [t])
   useEffect(() => {
     active.current = true
     return () => { active.current = false }
@@ -71,7 +73,9 @@ function ApprovalFlow({ pending, reason, detail, t }: {
           role="group"
           aria-label={t('detail.aria')}
         >
-          <div className={css.headline}>{reason ?? t('escalation', { toolName: pending.toolName })}</div>
+          {reason === undefined
+            ? <div className={css.headline}>{t('escalation', { toolName: pending.toolName })}</div>
+            : <MarkdownText text={reason} labels={markdownLabels} variant="compact" />}
           {detail !== null && <div className={css.command}>{detail}</div>}
         </div>
         <div className={css.actionRow}>

@@ -95,6 +95,65 @@ describe('client build environment', () => {
     }).toThrow(/DSH_CLIENT_UNDECLARED/)
   })
 
+  it('injects the product version only when the packaging pipeline supplies a value', () => {
+    expect(clientBuildValueDefines({ DSH_PRODUCT_VERSION: '4.0.8' })).toEqual({
+      'process.env.DSH_PRODUCT_VERSION': JSON.stringify('4.0.8'),
+    })
+    expect(clientBuildValueDefines({ DSH_PRODUCT_VERSION: ' 4.0.8 ' })).toEqual({
+      'process.env.DSH_PRODUCT_VERSION': JSON.stringify('4.0.8'),
+    })
+    expect(clientBuildValueDefines({ DSH_PRODUCT_VERSION: '' })).toEqual({})
+    expect(clientBuildValueDefines({ DSH_PRODUCT_VERSION: '   ' })).toEqual({})
+    expect(clientBuildEnvironmentDefines({ DSH_PRODUCT_VERSION: '4.0.8' }))
+      .toMatchObject({ 'process.env.DSH_PRODUCT_VERSION': JSON.stringify('4.0.8') })
+  })
+
+  it('carries the product version through the official client profile without deriving it', () => {
+    const env = {
+      DSH_BUILD_CLIENT_PROFILE: 'official',
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
+      DSH_CLIENT_VERSION: '1.2.3',
+      DSH_PRODUCT_VERSION: '4.0.8',
+    }
+    expect(resolveClientBuildEnvironment(env)).toEqual({
+      DSH_CLIENT_BUILD_PROFILE: 'official',
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
+      DSH_CLIENT_TITLE: 'DeepSeek Harness',
+      DSH_CLIENT_VERSION: '1.2.3',
+      DSH_PRODUCT_VERSION: '4.0.8',
+    })
+    expect(officialClientBuildEnvironment(root, env)).toEqual({
+      DSH_CLIENT_BUILD_PROFILE: 'official',
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
+      DSH_CLIENT_TITLE: 'DeepSeek Harness',
+      DSH_CLIENT_VERSION: repositoryVersion(root),
+      DSH_PRODUCT_VERSION: '4.0.8',
+    })
+    expect(resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: ' 4.0.8 ' }).DSH_PRODUCT_VERSION)
+      .toBe('4.0.8')
+    expect(resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: '   ' }))
+      .not.toHaveProperty('DSH_PRODUCT_VERSION')
+    expect(resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: undefined }))
+      .not.toHaveProperty('DSH_PRODUCT_VERSION')
+  })
+
+  it('does not leak an inherited product version past an explicit client environment', () => {
+    const child = clientBuildProcessEnvironment(
+      { PATH: '/bin', DSH_PRODUCT_VERSION: '9.9.9' },
+      { DSH_CLIENT_VERSION: '1.2.3' },
+    )
+    expect(child).toEqual({ PATH: '/bin', DSH_CLIENT_VERSION: '1.2.3' })
+    expect(clientBuildProcessEnvironment(
+      { PATH: '/bin', DSH_PRODUCT_VERSION: '9.9.9' },
+      { DSH_CLIENT_VERSION: '1.2.3', DSH_PRODUCT_VERSION: '4.0.8' },
+    )).toEqual({ PATH: '/bin', DSH_CLIENT_VERSION: '1.2.3', DSH_PRODUCT_VERSION: '4.0.8' })
+  })
+
+  it('records the product version in the build record', () => {
+    const fixtureRoot = buildFixture({ DSH_PRODUCT_VERSION: '4.0.8' })
+    expect(readClientBuildRecord(fixtureRoot).environment).toEqual({ DSH_PRODUCT_VERSION: '4.0.8' })
+  })
+
   it('lets DSH_DESKTOP_PRODUCT_NAME retitle the official client profile', () => {
     const env = {
       DSH_BUILD_CLIENT_PROFILE: 'official',

@@ -497,6 +497,67 @@ describe('ApprovalPanel', () => {
   })
 })
 
+describe('ApprovalPanel reason Markdown', () => {
+  function markdownPanel(reason: string) {
+    const pending = new PendingApproval(id('s1'), { toolName: 'bash', callId: 'call-1' as ToolCallId, reason })
+    return { pending, view: render(<ApprovalPanel {...panelProps(pending)} />) }
+  }
+
+  it('renders tables, lists, inline code, and fenced code as their semantic elements', () => {
+    const { view } = markdownPanel([
+      '| step | value |',
+      '| --- | --- |',
+      '| one | `ls` |',
+      '',
+      '- alpha',
+      '- beta',
+      '',
+      '1. first',
+      '2. second',
+      '',
+      '```ts',
+      'const x = 1',
+      '```',
+    ].join('\n'))
+
+    expect(view.container.querySelector('table')).not.toBeNull()
+    expect(view.container.querySelectorAll('ul > li')).toHaveLength(2)
+    expect(view.container.querySelectorAll('ol > li')).toHaveLength(2)
+    expect(view.container.querySelector('table code')?.textContent).toBe('ls')
+    expect(view.container.querySelector('pre code')?.textContent).toContain('const x = 1')
+    expect(view.container.querySelector('[data-markdown-variant="compact"]')).not.toBeNull()
+  })
+
+  it('keeps raw HTML literal and never activates a javascript: link', () => {
+    const { view } = markdownPanel('<script>alert(1)</script>\n\n[x](javascript:alert(1))')
+
+    expect(view.container.querySelector('script')).toBeNull()
+    expect(view.container.textContent).toContain('<script>alert(1)</script>')
+    expect(view.container.textContent).toContain('x')
+    const dangerous = [...view.container.querySelectorAll('a')]
+      .filter(link => (link.getAttribute('href') ?? '').toLowerCase().startsWith('javascript:'))
+    expect(dangerous).toEqual([])
+  })
+
+  it('keeps a plain one-line reason as a single paragraph without block extras', () => {
+    const { view } = markdownPanel('Run this exact command')
+
+    const root = view.container.querySelector('[data-markdown-variant="compact"]')
+    expect(root?.querySelectorAll('p')).toHaveLength(1)
+    expect(root?.textContent).toBe('Run this exact command')
+    expect(view.container.querySelectorAll('table, ul, ol, pre')).toHaveLength(0)
+  })
+
+  it('keeps a long reason inside the scrolling approval body', () => {
+    const reason = `long ${'x'.repeat(3000)}`
+    const { view } = markdownPanel(reason)
+
+    const body = view.container.querySelector('[data-approval-scroll]')
+    const markdown = body?.querySelector('[data-markdown-variant="compact"]')
+    expect(markdown?.textContent).toContain('x'.repeat(3000))
+  })
+})
+
 describe('package entries', () => {
   it('declares its service edges and keeps the Host half inert', () => {
     expect(inject).toEqual(['sessions', 'remote', 'uiSession', 'slots', 'locale'])
