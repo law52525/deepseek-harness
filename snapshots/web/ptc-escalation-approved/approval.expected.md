@@ -1,4 +1,5 @@
 - text: Waiting for approval
-- group "Approval details": "Allow this operation with workspace-write permissions: Create the file requested by the user"
+- group "Approval details":
+  - paragraph: "Allow this operation with workspace-write permissions: Create the file requested by the user"
 - button "Reject"
 - button "Allow once"

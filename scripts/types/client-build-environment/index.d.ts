@@ -3,6 +3,8 @@ declare const process: {
   readonly env: {
     readonly NODE_ENV?: string
     readonly [name: `DSH_CLIENT_${string}`]: string | undefined
+    /** Product version supplied by the packaging pipeline; absent on Web and development builds. */
+    readonly DSH_PRODUCT_VERSION?: string
     /**
      * Desktop packaging inlines the product identity into the welcome renderer
      * and its preloads; other client builds never define them.
