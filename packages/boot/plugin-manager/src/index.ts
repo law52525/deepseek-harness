@@ -86,6 +86,19 @@ const ANSI_SEQUENCE = /\x1b\[[0-9;]*m/g
 /** Preserve the exact observed diagnostic, including non-Error failures. */
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 
+/** Credentials a package spec or pnpm diagnostic may echo from an http(s)/git URL's userinfo. */
+const URL_USER_INFO = /((?:git\+)?(?:https?|ssh|git):\/\/)[^/?#\s]*@/gi
+
+/** Secret-bearing query parameters a package URL may carry; only the value is replaced. */
+const URL_SECRET_QUERY = new RegExp(
+  '([?&](?:token|access_token|auth|authorization|key|api_key|apikey|secret|password|passwd|sig|signature|'
+  + 'x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&\\s#]+', 'gi')
+
+/** Remove URL credentials before a diagnostic or install target reaches the host log. */
+function redactPackageSpec(value: string): string {
+  return value.replace(URL_USER_INFO, '$1***@').replace(URL_SECRET_QUERY, '$1***')
+}
+
 /** An expected refusal keeps its code; anything else becomes an operation error carrying its exact diagnostic. */
 function managementError(error: unknown): ManagementError {
   if (!(error instanceof ManagementFailure)) return { code: 'operation-error', diagnostic: messageOf(error) }
@@ -916,6 +929,18 @@ export class PluginManager extends TypertRemoteService {
         } else {
           result.application = 'failed'
           result.error = managementError(error)
+          // A refusal is the caller's answer; an operation error is unexpected and must leave a diagnostic for support.
+          if (result.error.code === 'operation-error') {
+            const target = result.bundle ?? request.target
+            try {
+              /* v8 ignore next -- operation-error always carries a string diagnostic */
+              const diagnostic = result.error.diagnostic ?? ''
+              this.ownerContext.logger.warn('plugin-manager %s failed for %s: %s', reason,
+                redactPackageSpec(String(target)), redactPackageSpec(diagnostic))
+            } catch {
+              // Diagnostics must never turn the failed change into a rejected call.
+            }
+          }
         }
       }
       if (result.application !== 'restart-required') delete result.restartReason
