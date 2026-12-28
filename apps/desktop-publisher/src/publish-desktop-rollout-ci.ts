@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { appendFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { desktopInstallerFilename, desktopPublishTargetSchema, desktopReleaseQualification } from './desktop-publish-targets.ts'
+import { desktopInstallerFilename, desktopPublishTargetSchema, desktopReleaseQualificationMatches } from './desktop-publish-targets.ts'
 import { z } from 'zod'
 import { readDesktopPublishConfig, readDesktopUploadCredentials, requireDesktopEdgeOneZoneId } from './desktop-publish-config.ts'
 import { desktopReleasesRoot } from './desktop-releases-root.ts'
@@ -77,7 +77,7 @@ export async function prepareDesktopRolloutCi(env: NodeJS.ProcessEnv) {
     if (source[field] !== route[field]) throw new Error('desktop rollout: route differs from retained package')
   }
   if (source.repository !== env.GITHUB_REPOSITORY
-    || source.qualification !== desktopReleaseQualification(source.target)) {
+    || !desktopReleaseQualificationMatches(source.target, source.qualification)) {
     throw new Error('desktop rollout: repository or release qualification mismatch')
   }
   const config = await readDesktopPublishConfig(z.string().parse(env.DSH_PACKAGING_CONFIG_DIR), source.preset)

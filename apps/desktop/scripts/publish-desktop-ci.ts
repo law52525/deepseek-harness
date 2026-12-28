@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { appendFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { desktopPublishTargetSchema, desktopReleaseQualification } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-targets.ts'
+import { desktopPublishTargetSchema, desktopReleaseQualificationMatches } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-targets.ts'
 import { z } from 'zod'
 import { readDesktopPublishConfig, readDesktopUploadCredentials, requireDesktopEdgeOneZoneId } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-config.ts'
 import { desktopReleasesRoot } from './retain-desktop-ci.ts'
@@ -19,7 +19,7 @@ import { desktopPublishQualificationError } from '@deepseek-ai/dsh-desktop-publi
 import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { desktopTargetPlatform } from './desktop-build-paths.mjs'
-import { resolveDesktopArtifactPrefix } from '../src/product-config.ts'
+import { resolveDesktopArtifactPrefix, resolveDesktopProductName } from '../src/product-config.ts'
 
 const deploymentEnvironmentSchema = z.enum(['desktop-test', 'desktop-production', 'desktop-production-nightly'])
 const routeSchema = z.object({ runId: z.string(), attempt: z.string(), commit: z.string(), runnerName: z.string(),
@@ -86,7 +86,7 @@ export async function prepareDesktopPublication(
   }
   const diagnostic = desktopPublishQualificationError(source.qualification)
   if (diagnostic) throw new Error(diagnostic)
-  if (source.qualification !== desktopReleaseQualification(source.target)) throw new Error('desktop publish: package qualification does not match its platform')
+  if (!desktopReleaseQualificationMatches(source.target, source.qualification)) throw new Error('desktop publish: package qualification does not match its platform')
   const targetPlatform = desktopTargetPlatform(source.target)
   const settings = loadDesktopPackageEnvironment(targetPlatform.platform, {
     ...env,
@@ -96,6 +96,11 @@ export async function prepareDesktopPublication(
   const configuredPrefix = settings.DSH_DESKTOP_ARTIFACT_PREFIX?.trim()
   if (configuredPrefix !== undefined && configuredPrefix !== '' && configuredPrefix !== artifactPrefix) {
     throw new Error(`desktop publish: product artifact prefix ${configuredPrefix} differs from retained package prefix ${artifactPrefix}`)
+  }
+  const productName = source.productName ?? resolveDesktopProductName(settings)
+  const configuredProductName = settings.DSH_DESKTOP_PRODUCT_NAME?.trim()
+  if (configuredProductName !== undefined && configuredProductName !== '' && configuredProductName !== productName) {
+    throw new Error(`desktop publish: product name ${configuredProductName} differs from retained package name ${productName}`)
   }
   const expectedProductionOrigin = source.preset === 'production'
     ? resolveDesktopAutoUpdateConfig({ ...settings, DSH_DESKTOP_AUTO_UPDATE_ENV: 'production' }, targetPlatform.platform, targetPlatform.arch).origin
@@ -125,7 +130,7 @@ export async function prepareDesktopPublication(
     }
     plans.push({ channel, plan })
   }
-  await verifySignatures(directory, manifest, config)
+  await verifySignatures(directory, manifest, config, productName)
   const approval = createHash('sha256').update(JSON.stringify({ manifest, plans, uploadWebsite })).digest('hex')
   if (env.DESKTOP_APPROVED_PACKAGE && env.DESKTOP_APPROVED_PACKAGE !== approval) {
     throw new Error('desktop publish: package or destination changed after approval')

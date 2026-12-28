@@ -60,7 +60,8 @@ export function preflightDesktopPublish(repository, inputs, api) {
   for (const { name } of pages.flatMap(page => page.artifacts)) {
     if (!name.replace(/\.(?:zip|dmg)$/u, '').replace(/-(?:metadata|update)$/u, '').endsWith(`-${inputs.package_run_id}-${attempt}`)) continue
     let qualification = ''
-    if (/^windows-[^-]+-unsigned-/u.test(name)) qualification = 'unsigned'
+    if (/^windows-[^-]+-unsigned-updates-/u.test(name)) qualification = 'unsigned-updates'
+    else if (/^windows-[^-]+-unsigned-/u.test(name)) qualification = 'unsigned'
     else if (/^macos-[^-]+-unnotarized-debug-/u.test(name)) qualification = 'unnotarized'
     const diagnostic = desktopPublishQualificationError(qualification)
     if (diagnostic) throw new Error(diagnostic)

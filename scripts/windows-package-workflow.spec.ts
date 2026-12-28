@@ -15,6 +15,7 @@ interface Workflow {
     defaults?: { run: { shell: string } }
     'runs-on': string | string[]
     env: Record<string, string>
+    outputs?: Record<string, string>
     steps: Array<{
       id?: string
       name?: string
@@ -133,7 +134,8 @@ it.each(workflows)('Windows $arch: retains failure diagnostics and uploads only 
     name: `windows-${arch}-package-logs-` + '${{ github.run_id }}-${{ github.run_attempt }}',
     'include-hidden-files': true,
   })
-  expect(archive.env.DESKTOP_ARCHIVE_NAME).toBe(`windows-${arch}-` + '${{ inputs.signing }}-${{ needs.package.outputs.version }}-${{ github.run_id }}-${{ needs.package.outputs.attempt }}.zip')
+  expect(job.outputs?.qualification).toBe('${{ steps.retained.outputs.qualification }}')
+  expect(archive.env.DESKTOP_ARCHIVE_NAME).toBe(`windows-${arch}-` + '${{ needs.package.outputs.qualification || inputs.signing }}-${{ needs.package.outputs.version }}-${{ github.run_id }}-${{ needs.package.outputs.attempt }}.zip')
   expect(archival[0]!.with).toMatchObject({ path: '${{ steps.archive.outputs.path }}', 'if-no-files-found': 'error', archive: false, overwrite: true, name: '${{ env.DESKTOP_ARCHIVE_NAME }}' })
 })
 

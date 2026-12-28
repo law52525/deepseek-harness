@@ -26,6 +26,17 @@ it.each([
   expect(() => resolveDesktopPublishRoute('owner/repo', run, { source }, jobs, both)).toThrow(/does not match/u)
 })
 
+
+it.each(['win-x64', 'win-arm64'] as const)('routes explicitly qualified %s unsigned-updates packages', (target) => {
+  const f = fixture()
+  f.run.path = `.github/workflows/${target === 'win-x64' ? 'windows-package.yml' : 'windows-arm64-package.yml'}`
+  f.source.target = target
+  f.source.qualification = 'unsigned-updates'
+  f.routes.mini.target = target
+  expect(resolveDesktopPublishRoute('owner/repo', f.run, { source: f.source }, f.jobs, f.routes))
+    .toMatchObject({ target, runId: '42' })
+})
+
 it('routes the exact successful attempt to its registered machine', () => {
   const f = fixture()
   expect(resolveDesktopPublishRoute('owner/repo', f.run, { source: f.source }, f.jobs, f.routes))

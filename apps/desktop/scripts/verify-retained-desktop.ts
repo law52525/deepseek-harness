@@ -6,17 +6,17 @@ import { join } from 'node:path'
 import type { DesktopRetainedManifest } from '@deepseek-ai/dsh-desktop-publisher/desktop-release-store.ts'
 import type { DesktopPublishConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-config.ts'
 import { verifyMacOSDiskImage, verifyMacOSNotarizedApplication } from './verify-macos-signature.mjs'
-import { resolveDesktopProductName } from '../src/product-config.ts'
 
 /**
  * Verify Windows Authenticode or macOS DMG and archived app notarization on the original platform.
  * @param directory Retained attempt whose file hashes were already checked.
  * @param manifest Validated inventory and packaging mode.
  * @param config Public expected signer configuration.
+ * @param productName Resolved application product name from packaging identity.
  * @returns Resolves after platform verification; extracted ZIP contents are removed on all exits.
  */
 export async function verifyRetainedDesktopSignatures(
-  directory: string, manifest: DesktopRetainedManifest, config: DesktopPublishConfig,
+  directory: string, manifest: DesktopRetainedManifest, config: DesktopPublishConfig, productName: string,
 ): Promise<void> {
   const { source } = manifest
   if (source.target === 'linux-x64') {
@@ -28,9 +28,14 @@ export async function verifyRetainedDesktopSignatures(
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD/iu.test(key)))
   const run = (command: string, args: string[]) => execFileSync(command, args, { env, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })
   if (source.target.startsWith('win-')) {
-    if (process.platform !== 'win32' || source.qualification !== 'signed' || !config.windows) throw new Error('desktop publish: signed Windows package and signer configuration required on Windows')
+    if (process.platform !== 'win32' || (source.qualification !== 'signed' && source.qualification !== 'unsigned-updates')) {
+      throw new Error('desktop publish: signed Windows package and signer configuration required on Windows')
+    }
     const installer = manifest.files.find(file => file.name.endsWith('.exe'))
     if (!installer) throw new Error('desktop publish: installer missing')
+    // Unsigned update packages are an explicit, recorded release mode; signed packages still require Authenticode.
+    if (source.qualification === 'unsigned-updates') return
+    if (!config.windows) throw new Error('desktop publish: signed Windows package and signer configuration required on Windows')
     run('pwsh', ['-NoProfile', '-NonInteractive', '-File', join(import.meta.dirname, 'verify-published-windows.ps1'),
       '-Installer', join(directory, installer.name), '-Thumbprint', config.windows.certificateThumbprint])
     return
@@ -46,6 +51,6 @@ export async function verifyRetainedDesktopSignatures(
   const extracted = await mkdtemp(join(tmpdir(), 'desktop-publish-verify-'))
   try {
     run('/usr/bin/ditto', ['-x', '-k', zipPath, extracted])
-    verifyMacOSNotarizedApplication(join(extracted, `${resolveDesktopProductName()}.app`), config.macOS)
+    verifyMacOSNotarizedApplication(join(extracted, `${productName}.app`), config.macOS)
   } finally { await rm(extracted, { recursive: true, force: true }) }
 }

@@ -22,14 +22,16 @@ const sourceSchema = z.strictObject({
   preset: z.enum(['test', 'production']),
   productVersion: z.string().min(1),
   version: z.string().min(1),
-  // Optional for manifests retained before product artifact prefixes existed; omitted means the official prefix.
+  // Optional for manifests retained before these product identity fields existed; omitted uses the official defaults.
   artifactPrefix: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u).optional(),
+  productName: z.string().min(1).optional(),
   testReleaseId: z.string().regex(/^[a-f0-9]{32}$/u).nullable(),
   // Older retained manifests carry this flag; manual publication does not depend on it.
   publishRequested: z.boolean().optional(),
-  qualification: z.enum(['signed', 'notarized', 'unsigned', 'unnotarized', 'appimage']),
+  qualification: z.enum(['signed', 'notarized', 'unsigned', 'unsigned-updates', 'unnotarized', 'appimage']),
 }).refine(source => source.target !== 'linux-x64' || source.qualification === 'appimage',
-  'Linux publication requires an AppImage').refine(source => source.preset === 'test' || /^(?:master|dsh-v[0-9][0-9A-Za-z.-]*)$/u.test(source.sourceRef),
+  'Linux publication requires an AppImage').refine(source => source.target.startsWith('win-') || source.qualification !== 'unsigned-updates',
+  'Unsigned updates qualification requires Windows').refine(source => source.preset === 'test' || /^(?:master|dsh-v[0-9][0-9A-Za-z.-]*)$/u.test(source.sourceRef),
   'Production source must be master or dsh-v*')
 const manifestSchema = z.strictObject({
   schemaVersion: z.literal(1),

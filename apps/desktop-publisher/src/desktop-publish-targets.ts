@@ -53,6 +53,24 @@ export function desktopReleaseQualification(target: keyof typeof desktopPackageW
   return target.startsWith('win-') ? 'signed' : 'notarized'
 }
 
+/**
+ * Whether a retained package qualification is publishable for its target.
+ * Windows accepts signed releases and explicitly configured unsigned update packages;
+ * debugging qualifications remain rejected by the qualification diagnostics.
+ * @param target Original package platform and architecture.
+ * @param qualification Recorded package qualification.
+ * @returns True when publication may proceed for this target.
+ */
+export function desktopReleaseQualificationMatches(
+  target: keyof typeof desktopPackageWorkflows,
+  qualification: string,
+): boolean {
+  if (target === 'linux-x64') return qualification === 'appimage'
+  return target.startsWith('win-')
+    ? qualification === 'signed' || qualification === 'unsigned-updates'
+    : qualification === 'notarized'
+}
+
 /** Machine labels are unique; a scalar target is shorthand for a one-element target list. */
 export const desktopPublishRunnersSchema = z.record(z.string(), z.object({
   label: z.string().regex(/^dsh-[a-z0-9-]+$/u),

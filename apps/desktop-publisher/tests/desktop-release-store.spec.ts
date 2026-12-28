@@ -33,6 +33,13 @@ it('retains independent attempts after source removal and rejects replacing an e
   expect(await readFile(join(first, 'installer.exe'), 'utf8')).toBe('signed installer fixture')
 })
 
+
+it('rejects unsigned-updates qualification outside Windows', async () => {
+  const { root, file, source } = await fixture()
+  await expect(retainDesktopRelease(root, { ...source, target: 'mac-arm64', qualification: 'unsigned-updates' }, [file]))
+    .rejects.toThrow('Unsigned updates qualification requires Windows')
+})
+
 it('detects changed bytes even when file length is unchanged', async () => {
   const { root, file, source } = await fixture()
   const directory = await retainDesktopRelease(root, source, [file])

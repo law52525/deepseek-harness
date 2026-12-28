@@ -30,6 +30,15 @@ it.each([{ artifacts: [] }, { artifacts: [{ name: 'windows-x64-signed-1.0.0-42-2
   },
 )
 
+it.each(['x64', 'arm64'])('accepts intentionally qualified unsigned-updates Windows %s artifacts', (arch) => {
+  const artifacts = [
+    `windows-${arch}-unsigned-updates-1.0.0-42-2.zip`,
+    `windows-${arch}-unsigned-1.0.0-42-1.zip`,
+  ].map(name => ({ name }))
+  expect(preflightDesktopPublish('owner/repo', { package_run_id: '42', package_run_attempt: '2' }, () => [{ artifacts }]))
+    .toBe('2')
+})
+
 it('rejects malformed input before contacting GitHub', () => {
   expect(() => preflightDesktopPublish('owner/repo', { package_run_id: '../42' }, () => {
     throw new Error('API must not be called')

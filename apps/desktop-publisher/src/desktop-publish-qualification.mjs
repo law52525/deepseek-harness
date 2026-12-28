@@ -6,6 +6,8 @@
  * @returns {string | undefined} Diagnostic, or undefined for a non-debugging qualification.
  */
 export function desktopPublishQualificationError(qualification) {
+  // Windows unsigned update packages are an explicitly recorded release mode, not debugging artifacts.
+  if (qualification === 'unsigned-updates') return undefined
   const remedy = qualification === 'unsigned'
     ? '该包未签名（unsigned）。请重新运行 Windows 打包并选择 signing=signed。'
     : qualification === 'unnotarized'

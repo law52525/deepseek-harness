@@ -72,6 +72,7 @@ jobs:
       runner: ${{ steps.retained.outputs.runner }}
       runner-name: ${{ steps.retained.outputs.runner-name }}
       attempt: ${{ steps.retained.outputs.attempt }}
+      qualification: ${{ steps.retained.outputs.qualification }}
       version: ${{ steps.settings.outputs.version }}
       mode: ${{ steps.settings.outputs.mode }}
     runs-on: dsh-win-package-trial
@@ -241,7 +242,7 @@ jobs:
     env:
       PACKAGE_CACHE_NAMESPACE: ${{ inputs.cache_namespace }}
       DESKTOP_RETAINED_DIRECTORY: ${{ needs.package.outputs.directory }}
-      DESKTOP_ARCHIVE_NAME: windows-arm64-${{ inputs.signing }}-${{ needs.package.outputs.version }}-${{ github.run_id }}-${{ needs.package.outputs.attempt }}.zip
+      DESKTOP_ARCHIVE_NAME: windows-arm64-${{ needs.package.outputs.qualification || inputs.signing }}-${{ needs.package.outputs.version }}-${{ github.run_id }}-${{ needs.package.outputs.attempt }}.zip
       DESKTOP_PACKAGE_ATTEMPT: ${{ needs.package.outputs.attempt }}
       DESKTOP_PACKAGE_RUNNER: ${{ needs.package.outputs.runner-name }}
     steps:
