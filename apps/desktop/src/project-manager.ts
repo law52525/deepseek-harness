@@ -20,9 +20,17 @@ import {
   verifyDesktopCorePackageSet,
 } from './core-package-set.ts'
 import type { DesktopPaths } from './paths.ts'
+import { resolveDesktopExtraBundles } from './product-config.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { initProfile, readProfileManifest, writeProfileBundles, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
+import {
+  ensureDesktopManagedProfileMark,
+  initProfile,
+  readProfileManifest,
+  writeProfileBundles,
+  removeLinkProjections,
+  sanitizeProfile,
+} from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
@@ -30,6 +38,16 @@ const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
 const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
+
+/**
+ * Resolve product bundles: the shipped web profile, the private Desktop Host, and extra bundles written at packaging time.
+ * Packaged Electron overwrites process env from extraMetadata before this runs; unpackaged development still reads the live environment.
+ * @param extra - Extra bundle names; defaults to the packaging configuration.
+ * @returns Bundle names used to create and recover the desktop profile.
+ */
+export function resolveProductBundles(extra: readonly string[] = resolveDesktopExtraBundles()): string[] {
+  return [...DESKTOP_BUNDLES, ...extra]
+}
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
@@ -74,7 +92,11 @@ export class DesktopProjectManager {
    * @returns Backup path after the locked profile write, or undefined if the patch was absent.
    */
   async disableAllPlugins(): Promise<string | undefined> {
-    return this.withLock(() => sanitizeProfile('dsh', this.paths.profile, DESKTOP_BUNDLES))
+    return this.withLock(() => {
+      const backup = sanitizeProfile('dsh', this.paths.profile, resolveProductBundles())
+      ensureDesktopManagedProfileMark(this.paths.profile)
+      return backup
+    })
   }
 
   /**
@@ -139,7 +161,7 @@ export function createRuntimeProjectMetadata(projectDir: string, release: Deskto
     private: true,
     version: '0.0.0',
     dependencies: desktopCorePackageOverrides(packageSet),
-    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
+    dsh: { profile: { bundles: resolveProductBundles() } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(
@@ -164,20 +186,22 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
       [DSH_PACKAGE]: release.version,
       [DESKTOP_HOST_PACKAGE]: release.version,
     },
-    dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
+    dsh: { profile: { bundles: resolveProductBundles() } },
   }
   writeJson(join(projectDir, 'package.json'), manifest)
   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
 }
 
-/** Initialize the desktop profile and retain its private bundle in existing compositions. */
+/** Initialize the desktop profile, retain its private bundle in existing compositions, and mark it as Desktop-managed. */
 export function createPluginProfile(projectDir: string): void {
-  initProfile(projectDir, DESKTOP_BUNDLES)
+  initProfile(projectDir, resolveProductBundles())
   const manifest = readProfileManifest('dsh', projectDir)
   const bundles = manifest.dsh?.profile?.bundles ?? []
-  if (bundles.includes(DESKTOP_HOST_PACKAGE)) return
-  const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
-  writeProfileBundles(projectDir, manifest, [
-    ...bundles.slice(0, hostIndex), DESKTOP_HOST_PACKAGE, ...bundles.slice(hostIndex),
-  ])
+  if (!bundles.includes(DESKTOP_HOST_PACKAGE)) {
+    const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
+    writeProfileBundles(projectDir, manifest, [
+      ...bundles.slice(0, hostIndex), DESKTOP_HOST_PACKAGE, ...bundles.slice(hostIndex),
+    ])
+  }
+  ensureDesktopManagedProfileMark(projectDir)
 }

@@ -13,6 +13,18 @@ import { dirname, resolve } from 'node:path'
 /** Prefix reserved for build-time values that may be embedded in browser artifacts. */
 const CLIENT_BUILD_ENV_PREFIX = 'DSH_CLIENT_'
 
+/**
+ * Renderer-visible product version supplied by the product packaging pipeline.
+ * Independent of `DSH_CLIENT_VERSION`, which stays the base (dsh) version used
+ * by account metadata and the mandatory-update policy.
+ */
+const CLIENT_PRODUCT_VERSION_VARIABLE = 'DSH_PRODUCT_VERSION'
+
+/** Public client build environment keys: every `DSH_CLIENT_*` value plus the product version. */
+export type PublicClientBuildEnvironment = Readonly<
+  Record<`DSH_CLIENT_${string}`, string> & { DSH_PRODUCT_VERSION?: string }
+>
+
 /** Non-public selector used by build orchestration to request a named client profile. */
 export const CLIENT_BUILD_PROFILE_SELECTOR = 'DSH_BUILD_CLIENT_PROFILE'
 
@@ -22,11 +34,34 @@ const OFFICIAL_CLIENT_BUILD_ENVIRONMENT = {
   DSH_CLIENT_TITLE: 'DeepSeek Harness',
 } as const
 
+/**
+ * Official browser title. `DSH_DESKTOP_PRODUCT_NAME` overrides the baked title so a
+ * product pipeline can keep the official profile (sidebar slot gating) without
+ * shipping the DeepSeek Harness window title. Unset ≡ official name.
+ */
+function officialClientTitle(environment: NodeJS.ProcessEnv): string {
+  const product = environment.DSH_DESKTOP_PRODUCT_NAME?.trim()
+  return product === undefined || product === ''
+    ? OFFICIAL_CLIENT_BUILD_ENVIRONMENT.DSH_CLIENT_TITLE
+    : product
+}
+
 /** Public variable carrying the source commit embedded in client artifacts. */
 const CLIENT_COMMIT_HASH_VARIABLE = 'DSH_CLIENT_COMMIT_HASH'
 
 /** Public variable carrying the repository package version embedded in client artifacts. */
 const CLIENT_VERSION_VARIABLE = 'DSH_CLIENT_VERSION'
+
+/** Normalize the product version: unset or blank yields no value to inject. */
+function clientProductVersion(environment: NodeJS.ProcessEnv): string | undefined {
+  const value = environment[CLIENT_PRODUCT_VERSION_VARIABLE]?.trim()
+  return value === undefined || value === '' ? undefined : value
+}
+
+/** Whether one name belongs to the public client build environment. */
+function isPublicClientVariable(name: string): boolean {
+  return name.startsWith(CLIENT_BUILD_ENV_PREFIX) || name === CLIENT_PRODUCT_VERSION_VARIABLE
+}
 
 /** Repository-relative path of the complete client build record. */
 export const CLIENT_BUILD_RECORD_PATH = '.dsh-build/client-build-environment.json'
@@ -142,11 +177,14 @@ export function repositoryClientBuildEnvironment(
 export function officialClientBuildEnvironment(
   root: string,
   environment: NodeJS.ProcessEnv = process.env,
-): Readonly<Record<`DSH_CLIENT_${string}`, string>> {
+): PublicClientBuildEnvironment {
+  const productVersion = clientProductVersion(environment)
   return {
     DSH_CLIENT_COMMIT_HASH: repositoryCommitHash(root, environment),
     DSH_CLIENT_VERSION: repositoryVersion(root),
-    ...OFFICIAL_CLIENT_BUILD_ENVIRONMENT,
+    DSH_CLIENT_BUILD_PROFILE: OFFICIAL_CLIENT_BUILD_ENVIRONMENT.DSH_CLIENT_BUILD_PROFILE,
+    DSH_CLIENT_TITLE: officialClientTitle(environment),
+    ...(productVersion === undefined ? {} : { DSH_PRODUCT_VERSION: productVersion }),
   }
 }
 
@@ -174,9 +212,15 @@ export interface ClientBuildRecord {
  * @returns defined `DSH_CLIENT_*` values only.
  */
 function clientBuildEnvironment(environment: NodeJS.ProcessEnv): ClientBuildEnvironment {
-  return Object.fromEntries(Object.entries(environment)
-    .filter(([name, value]) => name.startsWith(CLIENT_BUILD_ENV_PREFIX) && value !== undefined)
-    .sort(([left], [right]) => left.localeCompare(right))) as Record<string, string>
+  const entries: [string, string][] = []
+  for (const [name, value] of Object.entries(environment)) {
+    if (value === undefined || !isPublicClientVariable(name)) continue
+    const publicValue = name === CLIENT_PRODUCT_VERSION_VARIABLE ? clientProductVersion(environment) : value
+    if (publicValue !== undefined) entries.push([name, publicValue])
+  }
+  return Object.fromEntries(
+    entries.sort(([left], [right]) => left.localeCompare(right)),
+  ) as Record<string, string>
 }
 
 /**
@@ -212,13 +256,18 @@ export function resolveClientBuildEnvironment(
   if (version === undefined) {
     throw new Error(`${CLIENT_VERSION_VARIABLE} is required for the ${profile} client build profile`)
   }
+  const productVersion = clientProductVersion(environment)
   return {
     DSH_CLIENT_COMMIT_HASH: commitHash,
     DSH_CLIENT_VERSION: version,
-    ...(profile === 'official' ? OFFICIAL_CLIENT_BUILD_ENVIRONMENT : {
+    ...(profile === 'official' ? {
+      DSH_CLIENT_BUILD_PROFILE: OFFICIAL_CLIENT_BUILD_ENVIRONMENT.DSH_CLIENT_BUILD_PROFILE,
+      DSH_CLIENT_TITLE: officialClientTitle(environment),
+    } : {
       DSH_CLIENT_BUILD_PROFILE: 'local',
       ...(environment.DSH_CLIENT_GIT_DIRTY === 'true' ? { DSH_CLIENT_GIT_DIRTY: 'true' } : {}),
     }),
+    ...(productVersion === undefined ? {} : { DSH_PRODUCT_VERSION: productVersion }),
   }
 }
 
@@ -234,7 +283,7 @@ export function clientBuildProcessEnvironment(
 ): NodeJS.ProcessEnv {
   const child: NodeJS.ProcessEnv = {}
   for (const [name, value] of Object.entries(environment)) {
-    if (name === CLIENT_BUILD_PROFILE_SELECTOR || name.startsWith(CLIENT_BUILD_ENV_PREFIX)) continue
+    if (name === CLIENT_BUILD_PROFILE_SELECTOR || isPublicClientVariable(name)) continue
     child[name] = value
   }
   return { ...child, ...clientEnvironment }
@@ -252,10 +301,10 @@ export function clientBuildProcessEnvironment(
  */
 export function assertClientBuildEnvironment(
   environment: Readonly<Record<string, string | undefined>>,
-  expected: Readonly<Record<`DSH_CLIENT_${string}`, string>>,
+  expected: PublicClientBuildEnvironment,
 ): void {
   const actual = Object.fromEntries(Object.entries(environment)
-    .filter(([name, value]) => name.startsWith(CLIENT_BUILD_ENV_PREFIX) && value !== undefined)
+    .filter(([name, value]) => isPublicClientVariable(name) && value !== undefined)
     .sort(([left], [right]) => left.localeCompare(right)))
   const normalizedExpected = Object.fromEntries(Object.entries(expected)
     .sort(([left], [right]) => left.localeCompare(right)))
@@ -328,7 +377,7 @@ export function writeClientBuildRecord(
  */
 export function readClientBuildRecord(
   root: string,
-  expected?: Readonly<Record<`DSH_CLIENT_${string}`, string>>,
+  expected?: PublicClientBuildEnvironment,
 ): ClientBuildRecord {
   const path = resolve(root, CLIENT_BUILD_RECORD_PATH)
   if (!existsSync(path)) {
@@ -388,7 +437,7 @@ function parseClientBuildRecord(value: unknown): ClientBuildRecord {
   }
   const environment: Record<string, string> = {}
   for (const [name, entry] of Object.entries(value.environment).sort(([left], [right]) => left.localeCompare(right))) {
-    if (!name.startsWith(CLIENT_BUILD_ENV_PREFIX) || typeof entry !== 'string') {
+    if (!isPublicClientVariable(name) || typeof entry !== 'string') {
       throw new Error(`client build record ${CLIENT_BUILD_RECORD_PATH} has an invalid environment entry ${name}`)
     }
     environment[name] = entry

@@ -20,7 +20,19 @@ export type CurrentVersionRowProps =
   InjectFace<CurrentVersionRowInjected>
 
 /**
+ * Format the product version with one leading `v`, keeping a `v`/`V` the product already carries.
+ * @param value - injected product version, possibly blank.
+ * @returns the product label, or undefined when no product version was injected.
+ */
+function productVersionLabel(value: string | undefined): string | undefined {
+  const product = value?.trim()
+  if (product === undefined || product === '') return undefined
+  return /^v/i.test(product) ? product : `v${product}`
+}
+
+/**
  * Render the version embedded by the client build; clicking 5 times in Desktop opens the unlock confirmation.
+ * A product version supplied by the packaging pipeline is shown before the base version.
  * @param props - runtime share, localized copy, and channel observation with optional Desktop unlock controls.
  * @returns the current release label and confirmation modal, or nothing when build metadata is absent.
  */
@@ -37,6 +49,8 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
   }, [unlock])
   const version = process.env.DSH_CLIENT_VERSION
   if (version === undefined) return null
+  const product = productVersionLabel(process.env.DSH_PRODUCT_VERSION)
+  const label = product === undefined ? version : `${product} (${version})`
   const state = snapshot.state
   const canUnlock = unlock !== undefined
     && state !== undefined
@@ -59,7 +73,7 @@ export function CurrentVersionRow({ t, useChannel, unlock }: CurrentVersionRowPr
           }
         } : undefined}
       >
-        {t('general.currentVersion', { version })}
+        {t('general.currentVersion', { version: label })}
       </div>
       {canUnlock && (
         <Modal

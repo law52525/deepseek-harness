@@ -298,6 +298,11 @@ describe('current version', () => {
   const inactiveUseChannel = bindSnapshotSelector(
     createSnapshotStore<import('../src/client/desktop-channel-source.ts').DesktopChannelSnapshot>({ failed: false }),
   )
+  const localized = (dictionary: Record<string, string>): TriggerContentProps['t'] => (key, params) => {
+    let text = dictionary[key] ?? key
+    for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
+    return text
+  }
 
   it.each([
     ['Current version: 1.2.3-rc.4', en],
@@ -314,8 +319,33 @@ describe('current version', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('shows the product version before the base version in both locales', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.4.0-rc.1')
+    vi.stubEnv('DSH_PRODUCT_VERSION', '5.0.0')
+    const view = render(<CurrentVersionRow {...kit} t={localized(en)} useChannel={inactiveUseChannel} />)
+    expect(screen.getByText('Current version: v5.0.0 (0.4.0-rc.1)')).toBeTruthy()
+    view.rerender(<CurrentVersionRow {...kit} t={localized(zh)} useChannel={inactiveUseChannel} />)
+    expect(screen.getByText('当前版本：v5.0.0 (0.4.0-rc.1)')).toBeTruthy()
+  })
+
+  it('does not double the prefix when the product version already carries one', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.4.0-rc.1')
+    vi.stubEnv('DSH_PRODUCT_VERSION', 'v5.0.0')
+    render(<CurrentVersionRow {...kit} t={localized(en)} useChannel={inactiveUseChannel} />)
+    expect(screen.getByText('Current version: v5.0.0 (0.4.0-rc.1)')).toBeTruthy()
+    expect(screen.queryByText(/vv/u)).toBeNull()
+  })
+
+  it.each(['', '   '])('treats the blank product version %j as not injected', (product) => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '0.4.0-rc.1')
+    vi.stubEnv('DSH_PRODUCT_VERSION', product)
+    render(<CurrentVersionRow {...kit} t={localized(en)} useChannel={inactiveUseChannel} />)
+    expect(screen.getByText('Current version: 0.4.0-rc.1')).toBeTruthy()
+  })
+
   it('omits the row when a partial build has no version metadata', () => {
     vi.stubEnv('DSH_CLIENT_VERSION', undefined)
+    vi.stubEnv('DSH_PRODUCT_VERSION', '5.0.0')
     const view = render(<CurrentVersionRow {...kit} t={t} useChannel={inactiveUseChannel} />)
     expect(view.container.textContent).toBe('')
   })

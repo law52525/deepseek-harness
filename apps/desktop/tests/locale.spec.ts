@@ -1,5 +1,6 @@
 import { SHIPPED_LOCALE_IDS } from '../../../scripts/shipped-locales.ts'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_DESKTOP_PRODUCT_NAME } from '../src/product-config.ts'
 import { en, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale, ja, zh, es, fr, de, ru, pt } from '../src/locale.ts'
 
 describe('desktop locale dictionaries', () => {
@@ -12,17 +13,21 @@ describe('desktop locale dictionaries', () => {
   it('ships baseline and Japanese keys and falls back for unsupported languages', () => {
     expect(Object.keys(zh)).toEqual(Object.keys(en))
     expect(Object.keys(ja)).toEqual(Object.keys(en))
-    expect(resolveDesktopLocale('JA-jp')).toEqual({ id: 'ja', messages: ja })
-    expect(resolveDesktopLocale('zh-Hans-CN').messages).toEqual(zh)
-    expect(resolveDesktopLocale('en-US').messages).toEqual(en)
-    expect(resolveDesktopLocale('it-IT').messages).toEqual(en)
+    expect(resolveDesktopLocale('JA-jp').id).toBe('ja')
+    expect(Object.keys(resolveDesktopLocale('JA-jp').messages)).toEqual(Object.keys(ja))
+    expect(resolveDesktopLocale('zh-Hans-CN').messages.aboutProduct).toBe(DEFAULT_DESKTOP_PRODUCT_NAME)
+    expect(Object.keys(resolveDesktopLocale('zh-Hans-CN').messages)).toEqual(Object.keys(zh))
+    expect(resolveDesktopLocale('en-US').messages.aboutProduct).toBe(DEFAULT_DESKTOP_PRODUCT_NAME)
+    expect(Object.keys(resolveDesktopLocale('en-US').messages)).toEqual(Object.keys(en))
+    expect(resolveDesktopLocale('it-IT').messages.aboutProduct).toBe(DEFAULT_DESKTOP_PRODUCT_NAME)
   })
 
   it.each([
     ['es', 'es-MX', es], ['fr', 'fr-CA', fr], ['de', 'de-DE', de],
     ['ru', 'ru-RU', ru], ['pt', 'pt-BR', pt],
   ] as const)('resolves %s, preserves placeholders, and honors saved preferences', (id, tag, messages) => {
-    expect(resolveDesktopLocale(tag.toUpperCase())).toEqual({ id, messages })
+    expect(resolveDesktopLocale(tag.toUpperCase()).id).toBe(id)
+    expect(Object.keys(resolveDesktopLocale(tag.toUpperCase()).messages)).toEqual(Object.keys(messages))
     expect(resolveDesktopStartupLocale(id, ['zh-CN']).id).toBe(id)
     expect(resolveDesktopStartupLocale(null, ['it-IT', tag, 'en-US']).id).toBe(id)
     expect(Object.keys(messages)).toEqual(Object.keys(en))
@@ -35,6 +40,23 @@ describe('desktop locale dictionaries', () => {
   it.each(SHIPPED_LOCALE_IDS)('resolves every shipped language %s without fallback', (id) => {
     expect(resolveDesktopLocale(id).id).toBe(id === 'zh' ? 'zh-CN' : id)
     expect(resolveDesktopStartupLocale(null, [id]).id).toBe(id === 'zh' ? 'zh-CN' : id)
+  })
+
+  it('substitutes the configured product name and drops official-model copy in every language', () => {
+    const env = { DSH_DESKTOP_PRODUCT_NAME: 'Wandox Work' }
+    for (const locale of ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']) {
+      const branded = resolveDesktopLocale(locale, env).messages
+      expect(branded.aboutProduct, locale).toBe('Wandox Work')
+      for (const key of ['aboutMenu', 'hideApplication', 'quitApplication', 'openApplication', 'quitTitle',
+        'startupFailed', 'welcomeTitle', 'welcomeBrand', 'welcomeTaglineBrand', 'updateTitle'] as const) {
+        expect(branded[key], `${locale}.${key}`).toContain('Wandox Work')
+      }
+      expect(branded.welcomeKeyDescription, locale).not.toContain('DeepSeek')
+      expect(branded.welcomeKeyDescription, locale).not.toContain('Harness')
+    }
+    expect(resolveDesktopLocale('en', env).messages.welcomeKeyDescription).toBe('Configure official models to start using the app')
+    expect(resolveDesktopLocale('zh', env).messages.aboutMenu).toBe('关于 Wandox Work')
+    expect(resolveDesktopLocale('zh', env).messages.quitTitle).toBe('退出 Wandox Work？')
   })
 
   it('formats named values without consuming unknown placeholders', () => {
