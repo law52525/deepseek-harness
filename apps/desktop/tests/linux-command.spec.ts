@@ -59,7 +59,14 @@ it.runIf(process.platform === 'linux')('resets SIGTERM for the mount, forwards C
   })
   await expect(run()).rejects.toMatchObject({ code: 42, stdout: home + '\na b\n$HOME\n1\nother\n', stderr: '' })
   await chmod(image, 0o600)
-  await expect(run()).rejects.toMatchObject({ code: 127, stdout: '', stderr: 'dsh: AppImage unavailable. Launch DeepSeek Harness from its new location or repair the command.\n' })
+  await expect(run()).rejects.toMatchObject({ code: 127, stdout: '', stderr: 'dsh: AppImage unavailable. Launch the app from its new location or repair the command.\n' })
+})
+
+it('keeps the unavailable-AppImage command message neutral and free of official product branding', async () => {
+  const options = await linuxCommandOptions('/home/fixture', '/opt/fixture.AppImage', undefined, 'remove')
+  if (!('script' in options)) throw new Error('Linux command options must include the shell script')
+  expect(options.script).toContain('AppImage unavailable. Launch the app from its new location or repair the command.')
+  expect(options.script).not.toMatch(/DeepSeek|Harness/u)
 })
 
 it.runIf(process.platform === 'linux').each(['direct', 'alias'])('protects the AppImage at the command path (%s) before and after confirmation', async (mode) => {

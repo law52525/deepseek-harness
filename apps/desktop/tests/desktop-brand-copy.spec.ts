@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { desktopApplicationMenuTopLevelLabel, resolveDesktopProductName } from '../src/product-config.ts'
@@ -36,6 +37,13 @@ describe('D-19 branded menu / about / quit copy', () => {
       .toBe('Application')
     expect(desktopApplicationMenuTopLevelLabel('darwin', resolveDesktopProductName(env), 'Application'))
       .toBe('Wandox Work')
+  })
+
+  it('keeps official product branding out of the shebang command-manager bundle sources', () => {
+    for (const file of ['linux-command.ts', 'command-installation.ts', 'command-manager-entry.ts']) {
+      const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+      expect(source, file).not.toMatch(/DeepSeek Harness|DeepSeek/u)
+    }
   })
 
   it('renders the quit confirmation title and body', () => {
