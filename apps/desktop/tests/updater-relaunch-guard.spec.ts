@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   DESKTOP_UPDATER_RELAUNCH_OK_ENV,
   DESKTOP_UPDATER_RELAUNCH_USERS_ENV,
   allowedDesktopUpdaterE2eSteps,
+  applyDesktopUpdaterRelaunch,
   decideDesktopUpdaterRelaunch,
   parseUserList,
 } from '../scripts/updater-relaunch-guard.mjs'
@@ -96,5 +98,23 @@ describe('desktop updater relaunch guard', () => {
     })
     expect(decision.allowed).toBe(false)
     expect(decision.flagSet).toBe(false)
+  })
+
+  it('routes only an allowed dedicated account to the real installer path', () => {
+    const allowed = decideDesktopUpdaterRelaunch({
+      env: { [DESKTOP_UPDATER_RELAUNCH_OK_ENV]: '1', [DESKTOP_UPDATER_RELAUNCH_USERS_ENV]: dedicated },
+      username: dedicated,
+    })
+    const skipped = decideDesktopUpdaterRelaunch({ env: { USER: 'eccang' }, username: 'eccang' })
+    expect(applyDesktopUpdaterRelaunch(allowed, () => 'installer', () => 'intercepted')).toBe('installer')
+    expect(applyDesktopUpdaterRelaunch(skipped, () => 'installer', () => 'intercepted')).toBe('intercepted')
+  })
+
+  it('wires the interactive qualification fixture and its launcher to the guard', () => {
+    const fixture = readFileSync(new URL('./fixtures/workspace-updates-interactive.mjs', import.meta.url), 'utf8')
+    const launcher = readFileSync(new URL('../scripts/test-workspace-updates.ts', import.meta.url), 'utf8')
+    expect(fixture).toContain('decideDesktopUpdaterRelaunch()')
+    expect(fixture).toContain('applyDesktopUpdaterRelaunch(')
+    expect(launcher).toContain('DSH_DESKTOP_UPDATER_(?:RELAUNCH_.*|USERNAME)')
   })
 })

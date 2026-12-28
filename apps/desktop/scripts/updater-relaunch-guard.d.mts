@@ -55,3 +55,17 @@ export function decideDesktopUpdaterRelaunch(input?: {
 export function allowedDesktopUpdaterE2eSteps(
   decision: DesktopUpdaterRelaunchDecision,
 ): DesktopUpdaterE2eStep[]
+
+/**
+ * Apply the guard to one installer handoff: allowed accounts reach the real
+ * updater installer; everyone else stays on the observation intercept.
+ * @param decision - Result of decideDesktopUpdaterRelaunch.
+ * @param runInstaller - Invokes the real updater installer path.
+ * @param intercept - Handles the skipped handoff when relaunch is not allowed.
+ * @returns The chosen branch's result.
+ */
+export function applyDesktopUpdaterRelaunch<T>(
+  decision: DesktopUpdaterRelaunchDecision,
+  runInstaller: () => T,
+  intercept: (decision: DesktopUpdaterRelaunchDecision) => T,
+): T

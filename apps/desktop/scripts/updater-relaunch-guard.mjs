@@ -101,3 +101,17 @@ export function allowedDesktopUpdaterE2eSteps(decision) {
   if (decision.allowed) steps.push('relaunch')
   return steps
 }
+
+/**
+ * Apply the guard to one installer handoff: only an allowed dedicated account
+ * reaches the real updater installer; every other account stays on the
+ * observation intercept.
+ * @template T
+ * @param {ReturnType<typeof decideDesktopUpdaterRelaunch>} decision
+ * @param {() => T} runInstaller
+ * @param {(decision: ReturnType<typeof decideDesktopUpdaterRelaunch>) => T} intercept
+ * @returns {T}
+ */
+export function applyDesktopUpdaterRelaunch(decision, runInstaller, intercept) {
+  return decision.allowed ? runInstaller() : intercept(decision)
+}

@@ -2,6 +2,7 @@
 import { app, BrowserWindow, Menu, dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { applyDesktopUpdaterRelaunch, decideDesktopUpdaterRelaunch } from '../../scripts/updater-relaunch-guard.mjs'
 
 /**
  * Keep the private workspace open until the operator closes the control window or exits the application.
@@ -16,13 +17,16 @@ export async function runInteractiveUpdates({ mainWindow, server, fixture, check
   panel.once('closed', finish)
   app.once('before-quit', finish)
   let closing = false
+  const relaunch = decideDesktopUpdaterRelaunch()
   const originalInstall = fixture.updater.quitAndInstall
   fixture.updater.quitAndInstall = (...args) => {
     fixture.installations.push(args)
-    void dialog.showMessageBox(panel, { type: 'info', title: '本地验收结束',
-      message: '已完成下载、校验、安装确认和任务收尾。',
-      detail: '安装器调用已拦截，未安装或重启到新版本。确认后退出本轮演练；重新运行命令可开始下一轮。',
-      buttons: ['结束演练'] }).then(finish).catch(finish)
+    applyDesktopUpdaterRelaunch(relaunch, () => originalInstall(...args), () => {
+      void dialog.showMessageBox(panel, { type: 'info', title: '本地验收结束',
+        message: '已完成下载、校验、安装确认和任务收尾。',
+        detail: '安装器调用已拦截，未安装或重启到新版本。确认后退出本轮演练；重新运行命令可开始下一轮。',
+        buttons: ['结束演练'] }).then(finish).catch(finish)
+    })
   }
   const action = (label, operation) => ({ label, click: () => {
     if (closing) return
@@ -70,7 +74,8 @@ export async function runInteractiveUpdates({ mainWindow, server, fixture, check
     console.log(`Interactive updater ready: ${root}`)
     await finished.promise
     closing = true
-    await writeFile(join(root, 'interactive-result.json'), JSON.stringify({ installerExecuted: false,
+    await writeFile(join(root, 'interactive-result.json'), JSON.stringify({ installerExecuted: relaunch.allowed,
+      relaunch: { allowed: relaunch.allowed, reason: relaunch.reason },
       interceptedInstallations: fixture.installations.length, phases: fixture.states.map(state => state.phase) }, null, 2) + '\n')
   } finally {
     closing = true

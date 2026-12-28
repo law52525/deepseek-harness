@@ -63,9 +63,12 @@ try {
   ]))
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     /^(?:path|systemroot|windir|comspec|pathext)$/iu.test(name)))
+  // Only the updater relaunch guard's explicit opt-in variables cross into the private fixture.
+  const relaunchEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^DSH_DESKTOP_UPDATER_(?:RELAUNCH_.*|USERNAME)$/u.test(name)))
   const child = spawn(electron, [fileURLToPath(new URL('../tests/fixtures/workspace-updates.mjs', import.meta.url)), '--lang=zh-CN',
     ...args], {
-    cwd: root, env: { ...environment, DSH_CLIENT_VERSION: manifest.version,
+    cwd: root, env: { ...environment, ...relaunchEnvironment, DSH_CLIENT_VERSION: manifest.version,
       DSH_HOME: join(root, 'home'), USERPROFILE: root, HOME: root,
       TEMP: root, TMP: root, TMPDIR: root, DSH_WORKSPACE_UPDATE_ROOT: root, DSH_WORKSPACE_UPDATE_TOKEN: randomUUID(),
       DSH_DESKTOP_PRIMARY_RUNTIME_DIR: developmentRuntimeDirectory(), DSH_DESKTOP_OPEN_DEVTOOLS: '0' },
