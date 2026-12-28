@@ -20,6 +20,14 @@ const CLIENT_BUILD_ENV_PREFIX = 'DSH_CLIENT_'
  */
 const CLIENT_PRODUCT_VERSION_VARIABLE = 'DSH_PRODUCT_VERSION'
 
+/**
+ * Product version owned by the desktop packaging overlay. When the client build
+ * receives this value (the desktop package-target build does), it derives the
+ * renderer-visible product version so the settings page matches the packaged
+ * product identity without a second shell export.
+ */
+const DESKTOP_PRODUCT_VERSION_VARIABLE = 'DSH_DESKTOP_PRODUCT_VERSION'
+
 /** Public client build environment keys: every `DSH_CLIENT_*` value plus the product version. */
 export type PublicClientBuildEnvironment = Readonly<
   Record<`DSH_CLIENT_${string}`, string> & { DSH_PRODUCT_VERSION?: string }
@@ -52,10 +60,25 @@ const CLIENT_COMMIT_HASH_VARIABLE = 'DSH_CLIENT_COMMIT_HASH'
 /** Public variable carrying the repository package version embedded in client artifacts. */
 const CLIENT_VERSION_VARIABLE = 'DSH_CLIENT_VERSION'
 
-/** Normalize the product version: unset or blank yields no value to inject. */
+/** Normalize one product version input: unset or blank yields undefined. */
+function trimmedVersion(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed
+}
+
+/**
+ * Resolve the product version for client definitions. `DSH_PRODUCT_VERSION` wins
+ * when supplied explicitly; otherwise the desktop packaging overlay's
+ * `DSH_DESKTOP_PRODUCT_VERSION` is carried into `DSH_PRODUCT_VERSION`. Both set
+ * with different values fails instead of silently picking one.
+ */
 function clientProductVersion(environment: NodeJS.ProcessEnv): string | undefined {
-  const value = environment[CLIENT_PRODUCT_VERSION_VARIABLE]?.trim()
-  return value === undefined || value === '' ? undefined : value
+  const explicit = trimmedVersion(environment[CLIENT_PRODUCT_VERSION_VARIABLE])
+  const desktop = trimmedVersion(environment[DESKTOP_PRODUCT_VERSION_VARIABLE])
+  if (explicit !== undefined && desktop !== undefined && explicit !== desktop) {
+    throw new Error(`${CLIENT_PRODUCT_VERSION_VARIABLE} ${JSON.stringify(explicit)} differs from ${DESKTOP_PRODUCT_VERSION_VARIABLE} ${JSON.stringify(desktop)}`)
+  }
+  return explicit ?? desktop
 }
 
 /** Whether one name belongs to the public client build environment. */
@@ -214,13 +237,14 @@ export interface ClientBuildRecord {
 function clientBuildEnvironment(environment: NodeJS.ProcessEnv): ClientBuildEnvironment {
   const entries: [string, string][] = []
   for (const [name, value] of Object.entries(environment)) {
-    if (value === undefined || !isPublicClientVariable(name)) continue
-    const publicValue = name === CLIENT_PRODUCT_VERSION_VARIABLE ? clientProductVersion(environment) : value
-    if (publicValue !== undefined) entries.push([name, publicValue])
+    if (value === undefined || name === CLIENT_PRODUCT_VERSION_VARIABLE || !isPublicClientVariable(name)) continue
+    entries.push([name, value])
   }
+  const productVersion = clientProductVersion(environment)
+  if (productVersion !== undefined) entries.push([CLIENT_PRODUCT_VERSION_VARIABLE, productVersion])
   return Object.fromEntries(
     entries.sort(([left], [right]) => left.localeCompare(right)),
-  ) as Record<string, string>
+  )
 }
 
 /**

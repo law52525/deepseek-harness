@@ -136,6 +136,41 @@ describe('client build environment', () => {
     expect(resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: undefined })).not.toHaveProperty('DSH_PRODUCT_VERSION')
   })
 
+  it('derives DSH_PRODUCT_VERSION from the desktop packaging product version and rejects a mismatch', () => {
+    const env = {
+      DSH_BUILD_CLIENT_PROFILE: 'official',
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
+      DSH_CLIENT_VERSION: '0.4.0-rc.1',
+      DSH_DESKTOP_PRODUCT_VERSION: '5.0.0',
+    }
+    expect(resolveClientBuildEnvironment(env)).toEqual({
+      DSH_CLIENT_BUILD_PROFILE: 'official',
+      DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
+      DSH_CLIENT_TITLE: 'DeepSeek Harness',
+      DSH_CLIENT_VERSION: '0.4.0-rc.1',
+      DSH_PRODUCT_VERSION: '5.0.0',
+    })
+    expect(officialClientBuildEnvironment(root, env)).toMatchObject({
+      DSH_CLIENT_VERSION: repositoryVersion(root),
+      DSH_PRODUCT_VERSION: '5.0.0',
+    })
+    expect(clientBuildValueDefines({ DSH_DESKTOP_PRODUCT_VERSION: '5.0.0' })).toEqual({
+      'process.env.DSH_PRODUCT_VERSION': JSON.stringify('5.0.0'),
+    })
+    expect(clientBuildValueDefines({ DSH_DESKTOP_PRODUCT_VERSION: ' 5.0.0 ' })).toEqual({
+      'process.env.DSH_PRODUCT_VERSION': JSON.stringify('5.0.0'),
+    })
+    expect(clientBuildEnvironmentDefines({ DSH_DESKTOP_PRODUCT_VERSION: '5.0.0' }))
+      .toMatchObject({ 'process.env.DSH_PRODUCT_VERSION': JSON.stringify('5.0.0') })
+    expect(resolveClientBuildEnvironment({ ...env, DSH_DESKTOP_PRODUCT_VERSION: '   ' }))
+      .not.toHaveProperty('DSH_PRODUCT_VERSION')
+    expect(resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: '5.0.0' })).toMatchObject({
+      DSH_PRODUCT_VERSION: '5.0.0',
+    })
+    expect(() => resolveClientBuildEnvironment({ ...env, DSH_PRODUCT_VERSION: '5.0.1' }))
+      .toThrow(/DSH_PRODUCT_VERSION "5\.0\.1" differs from DSH_DESKTOP_PRODUCT_VERSION "5\.0\.0"/u)
+  })
+
   it('lets DSH_DESKTOP_PRODUCT_NAME retitle the official client profile', () => {
     const env = {
       DSH_BUILD_CLIENT_PROFILE: 'official',
