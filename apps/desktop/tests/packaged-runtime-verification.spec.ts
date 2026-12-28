@@ -43,6 +43,19 @@ describe('packaged runtime verification', () => {
     expect(await requiredRuntimeVersion()).toBe(productVersion)
   })
 
+  it('publishes the product version override without changing the bundled runtime version', async () => {
+    const declaredVersion = (JSON.parse(
+      await import('node:fs/promises').then(async fs => fs.readFile(await new URL('../package.json', import.meta.url), 'utf8')),
+    ) as { version: string }).version
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    verifyDesktopRuntime.mockClear()
+    const config = createElectronBuilderConfig(
+      { ...ENVIRONMENT, DSH_DESKTOP_PRODUCT_VERSION: '5.0.0' }, 'win32', 'x64')
+    expect(config.extraMetadata).toMatchObject({ version: '5.0.0' })
+    await config.afterPack(CONTEXT as never)
+    expect(verifyDesktopRuntime.mock.calls[0]?.[1]).toBe(declaredVersion)
+  })
+
   it('does not let a build version change what the bundled runtime must declare', async () => {
     const productVersion = (JSON.parse(
       await import('node:fs/promises').then(async fs => fs.readFile(new URL('../package.json', import.meta.url), 'utf8')),

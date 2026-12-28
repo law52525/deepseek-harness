@@ -19,10 +19,14 @@ export const desktopPublishTargetSchema = z.enum(['mac-arm64', 'mac-x64', 'win-x
  * @param target Retained release target.
  * @returns Versioned payload basename.
  */
-export function desktopUpdatePayloadFilename(version: string, target: keyof typeof desktopPackageWorkflows): string {
-  if (target === 'linux-x64') return `deepseek-harness-${version}-linux-x86_64.AppImage`
+export function desktopUpdatePayloadFilename(
+  version: string,
+  target: keyof typeof desktopPackageWorkflows,
+  artifactPrefix = 'deepseek-harness',
+): string {
+  if (target === 'linux-x64') return `${artifactPrefix}-${version}-linux-x86_64.AppImage`
   const suffix = `${target}.${target.startsWith('win-') ? 'exe' : 'zip'}`
-  return `deepseek-harness-${version}-${suffix}`
+  return `${artifactPrefix}-${version}-${suffix}`
 }
 
 /**
@@ -30,9 +34,13 @@ export function desktopUpdatePayloadFilename(version: string, target: keyof type
  * @param target Original package platform and architecture.
  * @returns Versioned installer for the fixed website download.
  */
-export function desktopInstallerFilename(version: string, target: keyof typeof desktopPackageWorkflows): string {
-  if (target === 'mac-arm64' || target === 'mac-x64') return `deepseek-harness-${version}-${target}.dmg`
-  return desktopUpdatePayloadFilename(version, target)
+export function desktopInstallerFilename(
+  version: string,
+  target: keyof typeof desktopPackageWorkflows,
+  artifactPrefix = 'deepseek-harness',
+): string {
+  if (target === 'mac-arm64' || target === 'mac-x64') return `${artifactPrefix}-${version}-${target}.dmg`
+  return desktopUpdatePayloadFilename(version, target, artifactPrefix)
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   resolveDesktopUploadConfig,
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopTargetBuildPaths, desktopTargetPlatform } from './desktop-build-paths.mjs'
+import { resolveDesktopArtifactPrefix } from '../src/product-config.ts'
 import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
 
 export type { DesktopUploadArtifact, DesktopUploadPlan } from '@deepseek-ai/dsh-desktop-publisher/desktop-upload-types.ts'
@@ -171,7 +172,9 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
   const environment = options.environment ?? process.env
   const repositoryRoot = options.repositoryRoot ?? REPOSITORY_ROOT
   const appRoot = options.appRoot ?? APP_ROOT
-  const artifactsRoot = options.artifactsRoot ?? desktopTargetBuildPaths(targetName).artifacts
+  const buildPaths = desktopTargetBuildPaths(targetName)
+  const artifactsRoot = options.artifactsRoot
+    ?? (environment.DSH_DESKTOP_UNSIGNED_UPDATES === '1' ? buildPaths.unsignedArtifacts : buildPaths.artifacts)
   const dshVersion = options.packagedProductVersion ?? await manifestVersion(join(repositoryRoot, 'package.json'), 'dsh package')
   const desktopVersion = options.packagedProductVersion ?? await manifestVersion(join(appRoot, 'package.json'), 'desktop package')
   if (dshVersion !== desktopVersion) {
@@ -229,8 +232,9 @@ export async function validateDesktopUploadFiles(targetName: DesktopPackageTarge
     throw new Error(`desktop upload: ${metadataFilename}.files must contain exactly one target update file`)
   }
 
-  const base = `deepseek-harness-${buildVersion}-${targetName}`
-  const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, desktopUpdatePayloadFilename(buildVersion, targetName))
+  const artifactPrefix = resolveDesktopArtifactPrefix(environment)
+  const base = `${artifactPrefix}-${buildVersion}-${targetName}`
+  const updaterInfo = updateFileInfo(metadata.files[0], `${metadataFilename}.files[0]`, desktopUpdatePayloadFilename(buildVersion, targetName, artifactPrefix))
   if (target.platform === 'linux' && (object(metadata.files[0], 'files[0]').url !== updaterInfo.filename
     || (metadata.path !== undefined && metadata.path !== updaterInfo.filename)
     || (metadata.sha512 !== undefined && metadata.sha512 !== updaterInfo.sha512))) {

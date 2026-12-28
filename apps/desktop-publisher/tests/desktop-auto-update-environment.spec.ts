@@ -19,7 +19,7 @@ describe('desktop auto-update environment', () => {
     expect(() => resolveDesktopUploadConfig(environment, 'win32', 'x64')).toThrow(/DOWNLOAD_TEST_RELEASE_ID/u)
   })
 
-  it.each(['', ' ', 'release-1', 'a'.repeat(31), 'a'.repeat(33), 'A'.repeat(32), 'g'.repeat(32),
+  it.each(['release-1', 'a'.repeat(31), 'a'.repeat(33), 'A'.repeat(32), 'g'.repeat(32),
     '../feeds', '01234567-89ab-cdef-0123-456789abcdef', `${RELEASE_ID}/bin`])('rejects invalid test release ID %j', (id) => {
     const environment = { DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com', DOWNLOAD_TEST_RELEASE_ID: id }
     expect(() => resolveDesktopAutoUpdateConfig(environment, 'darwin', 'arm64')).toThrow(/DOWNLOAD_TEST_RELEASE_ID/u)
@@ -79,6 +79,63 @@ describe('desktop auto-update environment', () => {
       secretIdEnvName: 'DOWNLOAD_PROD_COS_SECRET_ID',
       secretKeyEnvName: 'DOWNLOAD_PROD_COS_SECRET_KEY',
     })
+  })
+
+  it('omits the test release-id segment when DOWNLOAD_TEST_RELEASE_ID is empty', () => {
+    expect(resolveDesktopAutoUpdateConfig({
+      DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com',
+      DOWNLOAD_TEST_RELEASE_ID: '',
+    }, 'darwin', 'arm64')).toMatchObject({
+      publicUrl: 'https://updates.example.com/dsh-desk/feeds/mac-arm64/',
+      keyPrefix: 'dsh-desk/feeds/mac-arm64',
+      binaryKeyPrefix: 'dsh-desk/bin/mac-arm64/stable',
+    })
+    expect(resolveDesktopAutoUpdateConfig({
+      DOWNLOAD_TEST_ORIGIN: 'https://updates.example.com',
+      DOWNLOAD_TEST_RELEASE_ID: ' ',
+    }, 'win32', 'x64')).toMatchObject({
+      publicUrl: 'https://updates.example.com/dsh-desk/feeds/win-x64/',
+    })
+  })
+
+  it('keeps the official production origin and prefix when the new variables are unset', () => {
+    expect(resolveDesktopAutoUpdateConfig({
+      DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+    }, 'win32', 'x64')).toMatchObject({
+      origin: 'https://download.deepseek.com',
+      publicUrl: 'https://download.deepseek.com/dsh-desk/feeds/win-x64/',
+      keyPrefix: 'dsh-desk/feeds/win-x64',
+      binaryKeyPrefix: 'dsh-desk/bin/win-x64/stable',
+    })
+  })
+
+  it('routes product production and test feeds to v5 and v5-test prefixes', () => {
+    expect(resolveDesktopAutoUpdateConfig({
+      DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+      DOWNLOAD_PROD_ORIGIN: 'https://download.wandox.com',
+      DOWNLOAD_KEY_PREFIX_PROD: 'v5',
+    }, 'darwin', 'arm64')).toMatchObject({
+      origin: 'https://download.wandox.com',
+      publicUrl: 'https://download.wandox.com/v5/feeds/mac-arm64/',
+      keyPrefix: 'v5/feeds/mac-arm64',
+      binaryKeyPrefix: 'v5/bin/mac-arm64/stable',
+    })
+    expect(resolveDesktopAutoUpdateConfig({
+      DOWNLOAD_TEST_ORIGIN: 'https://download.wandox.com',
+      DOWNLOAD_TEST_RELEASE_ID: '',
+      DOWNLOAD_KEY_PREFIX_TEST: 'v5-test',
+    }, 'win32', 'x64')).toMatchObject({
+      publicUrl: 'https://download.wandox.com/v5-test/feeds/win-x64/',
+      keyPrefix: 'v5-test/feeds/win-x64',
+      binaryKeyPrefix: 'v5-test/bin/win-x64/stable',
+    })
+  })
+
+  it.each(['../v5', '/v5', 'v5/extra', 'v5\\win'])('rejects invalid key prefix %j', (prefix) => {
+    expect(() => resolveDesktopAutoUpdateConfig({
+      DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
+      DOWNLOAD_KEY_PREFIX_PROD: prefix,
+    }, 'win32', 'x64')).toThrow(/DOWNLOAD_KEY_PREFIX_PROD/u)
   })
 
   it('requires the selected deployment origin for packages and bucket only for uploads', () => {

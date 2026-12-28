@@ -407,3 +407,53 @@ it.each(['', '0', '9', 'invalid'])('rejects unsupported workflow ZIP choice %j',
       .toThrow('workflow ZIP compression must be 3 or 7')
   })
 })
+
+describe('Desktop product packaging overlay', () => {
+  it('merges a product env file without exposing its values to the parent environment and validates unsigned updates', async () => {
+    await withDirectory(async (directory) => {
+      await writeFile(join(directory, '.env.windows'), 'DSH_DESKTOP_APP_ID=com.deepseek.harness\n')
+      const productEnv = join(directory, 'product.env')
+      await writeFile(productEnv, [
+        'DSH_DESKTOP_AUTO_UPDATE_ENV=production',
+        'DOWNLOAD_PROD_ORIGIN=https://download.wandox.com',
+        'DOWNLOAD_KEY_PREFIX_PROD=v5',
+        'DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN=https://ai-api.wandox.com',
+        'DSH_DESKTOP_MANDATORY_UPDATE_PATH=/wandox-work/api/v0/check_client_update',
+        'DSH_DESKTOP_MANDATORY_UPDATE_CONFIG={"allowedPageOrigins":["https://download.wandox.com"]}',
+        '',
+      ].join('\n'))
+      const parent = {
+        DSH_DESKTOP_PRODUCT_ENV: productEnv,
+        DSH_DESKTOP_PRODUCT_APP_ID: 'com.wandox.harness',
+        DSH_DESKTOP_PRODUCT_NAME: 'Wandox Work',
+        DSH_DESKTOP_PRODUCT_VERSION: '5.0.0',
+        DSH_DESKTOP_UNSIGNED: '1',
+        DSH_DESKTOP_UNSIGNED_UPDATES: '1',
+      }
+      const selected = loadDesktopPackageEnvironment('win32', parent, directory)
+      expect(selected).toMatchObject({
+        DSH_DESKTOP_APP_ID: 'com.deepseek.harness',
+        DSH_DESKTOP_PRODUCT_NAME: 'Wandox Work',
+        DSH_DESKTOP_PRODUCT_VERSION: '5.0.0',
+        DOWNLOAD_PROD_ORIGIN: 'https://download.wandox.com',
+        DOWNLOAD_KEY_PREFIX_PROD: 'v5',
+        DSH_DESKTOP_MANDATORY_UPDATE_PATH: '/wandox-work/api/v0/check_client_update',
+      })
+      expect(() => { validateDesktopPackageEnvironment(selected, WINDOWS, { unsigned: true }) }).not.toThrow()
+      expect(parent).not.toHaveProperty('DOWNLOAD_PROD_ORIGIN')
+    })
+  })
+
+  it('rejects unsupported or NUL settings in a product env file', async () => {
+    await withDirectory(async (directory) => {
+      await writeFile(join(directory, '.env.windows'), 'DSH_DESKTOP_APP_ID=com.deepseek.harness\n')
+      const productEnv = join(directory, 'bad.env')
+      await writeFile(productEnv, 'DSH_DESKTOP_PRODUCT_UNKNOWN=value\n')
+      expect(() => loadDesktopPackageEnvironment('win32', { DSH_DESKTOP_PRODUCT_ENV: productEnv }, directory))
+        .toThrow('unsupported setting DSH_DESKTOP_PRODUCT_UNKNOWN')
+      await writeFile(productEnv, 'DSH_DESKTOP_PRODUCT_NAME=bad\u0000name\n')
+      expect(() => loadDesktopPackageEnvironment('win32', { DSH_DESKTOP_PRODUCT_ENV: productEnv }, directory))
+        .toThrow('NUL character')
+    })
+  })
+})

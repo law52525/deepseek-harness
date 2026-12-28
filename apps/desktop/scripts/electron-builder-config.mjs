@@ -2,9 +2,9 @@ import { readInstallerLocales, renderInstallerStrings } from './installer-locale
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -26,7 +26,7 @@ import {
   resolveDesktopUpdateChannel,
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
-import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
+import { resolveDesktopBuildVersion, resolveDesktopProductVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
@@ -38,6 +38,95 @@ import {
   verifyMacOSAppUpdateConfig,
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
+
+const PRODUCT_APP_ID_ENV = 'DSH_DESKTOP_PRODUCT_APP_ID'
+const PACKAGE_NAME_ENV = 'DSH_DESKTOP_PACKAGE_NAME'
+const PROFILE_NAME_ENV = 'DSH_DESKTOP_PROFILE_NAME'
+const EXTRA_BUNDLES_ENV = 'DSH_DESKTOP_EXTRA_BUNDLES'
+const PRODUCT_NAME_ENV = 'DSH_DESKTOP_PRODUCT_NAME'
+const PROTOCOL_SCHEME_ENV = 'DSH_DESKTOP_PROTOCOL_SCHEME'
+const ARTIFACT_PREFIX_ENV = 'DSH_DESKTOP_ARTIFACT_PREFIX'
+const BRAND_RESOURCES_ENV = 'DSH_DESKTOP_BRAND_RESOURCES'
+const IN_APP_AUTH_ENV = 'DSH_DESKTOP_IN_APP_AUTH'
+const WELCOME_API_KEY_ENV = 'DSH_DESKTOP_WELCOME_API_KEY'
+const DEFAULT_PRODUCT_NAME = 'DeepSeek Harness'
+const DEFAULT_PROTOCOL_SCHEME = 'dsh'
+const DEFAULT_ARTIFACT_PREFIX = 'deepseek-harness'
+const ARTIFACT_PREFIX_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const PROTOCOL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*$/
+
+function commaSeparatedNames(value) {
+  if (value === undefined) return []
+  const names = []
+  const seen = new Set()
+  for (const part of value.split(',')) {
+    const name = part.trim()
+    if (name === '' || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+  }
+  return names
+}
+
+function trimmed(env, name) {
+  const value = env[name]?.trim()
+  return value === undefined || value === '' ? undefined : value
+}
+
+function parseInAppAuthMetadata(env) {
+  const raw = trimmed(env, IN_APP_AUTH_ENV)
+  if (raw === undefined) return undefined
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error(`desktop package: ${IN_APP_AUTH_ENV} must be JSON`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)
+    || !Array.isArray(parsed.origins) || parsed.origins.length === 0
+    || typeof parsed.callbackPrefix !== 'string' || typeof parsed.forwardPath !== 'string') {
+    throw new Error(`desktop package: ${IN_APP_AUTH_ENV} must include origins, callbackPrefix, and forwardPath`)
+  }
+  return {
+    origins: parsed.origins.map((item) => {
+      if (typeof item !== 'string') {
+        throw new Error(`desktop package: ${IN_APP_AUTH_ENV} origins must be https origins`)
+      }
+      return item.trim()
+    }),
+    callbackPrefix: parsed.callbackPrefix.trim(),
+    forwardPath: parsed.forwardPath.trim(),
+  }
+}
+
+function resolveProductName(env) {
+  return trimmed(env, PRODUCT_NAME_ENV) ?? DEFAULT_PRODUCT_NAME
+}
+
+function resolveProtocolScheme(env) {
+  const value = trimmed(env, PROTOCOL_SCHEME_ENV)
+  if (value === undefined) return DEFAULT_PROTOCOL_SCHEME
+  if (!PROTOCOL_SCHEME_PATTERN.test(value)) {
+    throw new Error(`desktop package: ${PROTOCOL_SCHEME_ENV} must be a lowercase URI scheme`)
+  }
+  return value
+}
+
+function resolveArtifactPrefix(env) {
+  const value = trimmed(env, ARTIFACT_PREFIX_ENV)
+  if (value === undefined) return DEFAULT_ARTIFACT_PREFIX
+  if (!ARTIFACT_PREFIX_PATTERN.test(value)) {
+    throw new Error(`desktop package: ${ARTIFACT_PREFIX_ENV} must be a file-name token`)
+  }
+  return value
+}
+
+function resourcePath(env, official, name) {
+  const brand = trimmed(env, BRAND_RESOURCES_ENV)
+  return brand === undefined
+    ? fileURLToPath(new URL(`../resources/${official}`, import.meta.url))
+    : join(brand, name)
+}
 
 /**
  * Create electron-builder configuration from one release environment.
@@ -53,13 +142,26 @@ export function createElectronBuilderConfig(
   hostArch = process.arch,
   preparedRuntime = undefined,
 ) {
-  const appId = resolveDesktopAppId(env)
+  const productAppId = env[PRODUCT_APP_ID_ENV]?.trim()
+  const appId = resolveDesktopAppId(productAppId === undefined || productAppId === ''
+    ? env
+    : { ...env, DSH_DESKTOP_APP_ID: productAppId })
   const target = resolveDesktopBuildTarget(env, hostPlatform, hostArch)
   const { platform: resolvedPlatform, arch: resolvedArch } = desktopTargetPlatform(target)
   if (env.DSH_DESKTOP_UNSIGNED !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_UNSIGNED)) {
     throw new Error('desktop package: DSH_DESKTOP_UNSIGNED must be 0 or 1')
   }
+  if (env.DSH_DESKTOP_UNSIGNED_UPDATES !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_UNSIGNED_UPDATES)) {
+    throw new Error('desktop package: DSH_DESKTOP_UNSIGNED_UPDATES must be 0 or 1')
+  }
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
+  const unsignedUpdates = env.DSH_DESKTOP_UNSIGNED_UPDATES === '1'
+  if (unsignedUpdates && !unsigned) {
+    throw new Error('desktop package: DSH_DESKTOP_UNSIGNED_UPDATES=1 is mutually exclusive with signed builds')
+  }
+  if (unsignedUpdates && resolvedPlatform !== 'win32') {
+    throw new Error('desktop package: unsigned updates require Windows')
+  }
   const skipNotarization = env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION === '1'
   if (env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION)) {
     throw new Error('desktop package: DSH_DESKTOP_MACOS_SKIP_NOTARIZATION must be 0 or 1')
@@ -106,28 +208,65 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  const keepUnsignedUpdater = unsigned && unsignedUpdates
+  const update = unsigned && !keepUnsignedUpdater
+    ? undefined
+    : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
-  const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
+  const declaredVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
+  const productVersion = resolveDesktopProductVersion(env, declaredVersion)
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
   const packaged = resolveDesktopBuildCommit(env)
+  const packageName = env[PACKAGE_NAME_ENV]?.trim()
+  const profileName = env[PROFILE_NAME_ENV]?.trim()
+  const extraBundles = commaSeparatedNames(env[EXTRA_BUNDLES_ENV])
+  const productName = resolveProductName(env)
+  const protocolScheme = resolveProtocolScheme(env)
+  const artifactPrefix = resolveArtifactPrefix(env)
+  const iconMacos = resourcePath(env, 'icon-macos.png', 'icon-macos.png')
+  const iconWindows = resourcePath(env, 'icon-windows.png', 'icon-windows.png')
+  const trayWindows = resourcePath(env, 'tray-windows.ico', 'tray-windows.ico')
+  const brandResources = trimmed(env, BRAND_RESOURCES_ENV)
+  const welcomeBrand = brandResources === undefined ? undefined : join(brandResources, 'welcome-brand.svg')
+  const rendererFiles = welcomeBrand === undefined
+    ? ['renderer/**/*']
+    : [
+      { from: 'renderer', to: 'renderer', filter: ['**/*', '!assets/welcome-brand.svg'] },
+      // `files` FileSet `from` is a directory; mapping a single file path is ignored.
+      { from: dirname(welcomeBrand), to: 'renderer/assets', filter: [basename(welcomeBrand)] },
+    ]
+  const installerSidebar = brandResources === undefined
+    ? join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp')
+    : join(brandResources, 'uninstaller-sidebar.bmp')
+  const inAppAuth = parseInAppAuthMetadata(env)
+  const welcomeApiKey = trimmed(env, WELCOME_API_KEY_ENV)
   return {
     appId,
-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: [{ name: productName, schemes: [protocolScheme] }],
     extraMetadata: {
       dshDesktopAppId: appId,
       dshDesktopUpdateChannel: update?.channel ?? resolveDesktopUpdateChannel(env),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
-      ...buildVersion === productVersion ? {} : { version: buildVersion },
+      ...buildVersion === declaredVersion ? {} : { version: buildVersion },
+      ...packageName === undefined || packageName === '' ? {} : { name: packageName },
+      ...profileName === undefined || profileName === '' || profileName === 'desktop'
+        ? {}
+        : { dshDesktopProfileName: profileName },
+      ...extraBundles.length === 0 ? {} : { dshDesktopExtraBundles: extraBundles },
+      ...productName === DEFAULT_PRODUCT_NAME ? {} : { dshDesktopProductName: productName },
+      ...protocolScheme === DEFAULT_PROTOCOL_SCHEME ? {} : { dshDesktopProtocolScheme: protocolScheme },
+      ...inAppAuth === undefined ? {} : { dshDesktopInAppAuth: inAppAuth },
+      ...welcomeApiKey === undefined ? {} : { dshDesktopWelcomeApiKey: welcomeApiKey },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: 'DeepSeek Harness',
+    productName,
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
-    // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact;
+    // the explicit updater switch removes it so the feed name matches the signed release form.
+    artifactName: `${artifactPrefix}-\${version}-\${os}-\${arch}${keepUnsignedUpdater ? '' : output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -136,10 +275,15 @@ export function createElectronBuilderConfig(
       if (resolvedPlatform !== 'win32') return true
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
-        '-OutputDirectory', join(buildPaths.root, 'installer-ui')], {
+        '-OutputDirectory', join(buildPaths.root, 'installer-ui'),
+        ...brandResources === undefined ? [] : ['-BrandDirectory', brandResources]], {
         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
       })
-      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'), renderInstallerStrings(readInstallerLocales()), 'utf8')
+      const installerStrings = renderInstallerStrings(readInstallerLocales())
+      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'),
+        productName === DEFAULT_PRODUCT_NAME
+          ? installerStrings
+          : installerStrings.split(DEFAULT_PRODUCT_NAME).join(productName), 'utf8')
       if (windowsSigner !== undefined) {
         await windowsSigner({ path: join(buildPaths.root, 'installer-ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
       }
@@ -158,7 +302,7 @@ export function createElectronBuilderConfig(
       ...sharedTextureAddonNames(resolvedPlatform).map(name => `lib/native/${resolvedPlatform}-${resolvedArch}/${name}.node`),
       ...(sharedTextureAddonNames(resolvedPlatform).includes('frame-forwarding') ? [`${receiverBase}.json`, `${receiverBase}.LICENSE`] : []),
       'native/shared-texture/win-delay-load.LICENSE',
-      'renderer/**/*',
+      ...rendererFiles,
       'package.json',
       '!node_modules/**/*.{js,cjs,mjs,ts,cts,mts,css}.map',
       '!node_modules/**/*.tsbuildinfo',
@@ -169,17 +313,17 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
-      { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
+      { from: iconWindows, to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
-      ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
+      ...(packagesWindows ? [{ from: trayWindows, to: 'tray.ico' }] : []),
     ],
     mac: {
-      icon: fileURLToPath(new URL('../resources/icon-macos.png', import.meta.url)),
+      icon: iconMacos,
       category: 'public.app-category.developer-tools',
       // macOS matches the application locale against this bundle, not Electron Framework resources.
       extendInfo: {
         CFBundleLocalizations: ['en', 'zh_CN', 'ja', 'es', 'fr', 'de', 'ru', 'pt'],
-        NSMicrophoneUsageDescription: 'DeepSeek Harness uses your microphone to transcribe speech into message drafts.',
+        NSMicrophoneUsageDescription: `${productName} uses your microphone to transcribe speech into message drafts.`,
       },
       // Ad-hoc signing keeps the modified Electron executable runnable without a Developer ID.
       identity: unsigned ? '-' : macOSSigning?.signingIdentity,
@@ -219,7 +363,7 @@ export function createElectronBuilderConfig(
         await writeMacOSAppUpdateConfig(resourcesDir, resolveMacOSAppUpdateFeed(context.packager.config.publish),
           context.packager.appInfo.updaterCacheDirName)
       }
-      await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
+      await verifyDesktopRuntime(buildPaths.dsh, declaredVersion, { platform: resolvedPlatform, arch: resolvedArch })
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
@@ -253,11 +397,13 @@ export function createElectronBuilderConfig(
       )
     },
     win: {
-      icon: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)),
+      icon: iconWindows,
       forceCodeSigning: !unsigned,
       signtoolOptions: {
         sign: windowsSigner,
-        publisherName: windowsSigner === undefined ? undefined : resolveWindowsUpdatePublisher(env.DSH_DESKTOP_WINDOWS_CER_FILE),
+        publisherName: windowsSigner === undefined || keepUnsignedUpdater
+          ? undefined
+          : resolveWindowsUpdatePublisher(env.DSH_DESKTOP_WINDOWS_CER_FILE),
         signingHashAlgorithms: ['sha256'],
       },
       target: ['nsis'],
@@ -274,8 +420,8 @@ export function createElectronBuilderConfig(
     },
     nsis: {
       uninstallDisplayName: '${productName}',
-      installerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
-      uninstallerSidebar: join(buildPaths.root, 'installer-ui', 'uninstaller-sidebar.bmp'),
+      installerSidebar,
+      uninstallerSidebar: installerSidebar,
       include: fileURLToPath(new URL('./installer.nsh', import.meta.url)),
       oneClick: false,
       perMachine: false,

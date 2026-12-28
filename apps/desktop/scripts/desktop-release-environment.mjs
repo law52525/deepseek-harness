@@ -61,7 +61,9 @@ export function resolveNpmRegistry(env) {
  * @returns {string} Reverse-DNS application identifier.
  */
 export function resolveDesktopAppId(env) {
-  const appId = requireEnvironmentValue(env, DESKTOP_APP_ID_ENV)
+  const productAppId = env.DSH_DESKTOP_PRODUCT_APP_ID?.trim()
+  const source = productAppId === undefined || productAppId === '' ? env : { ...env, [DESKTOP_APP_ID_ENV]: productAppId }
+  const appId = requireEnvironmentValue(source, DESKTOP_APP_ID_ENV)
   if (!/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/u.test(appId)) {
     throw new Error(`desktop release environment: ${DESKTOP_APP_ID_ENV} must be a reverse-DNS identifier`)
   }
