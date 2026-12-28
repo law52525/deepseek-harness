@@ -456,4 +456,16 @@ describe('Desktop product packaging overlay', () => {
         .toThrow('NUL character')
     })
   })
+
+  it.each(['DOWNLOAD_PROD_COS_SECRET_ID', 'DOWNLOAD_PROD_COS_SECRET_KEY', 'DOWNLOAD_TEST_COS_SECRET_ID', 'DOWNLOAD_TEST_COS_SECRET_KEY'])(
+    'rejects credential setting %s in a product env file before merging', async (name) => {
+      await withDirectory(async (directory) => {
+        await writeFile(join(directory, '.env.windows'), 'DSH_DESKTOP_APP_ID=com.deepseek.harness\n')
+        const productEnv = join(directory, 'credentials.env')
+        await writeFile(productEnv, `${name}=fixture-credential\n`)
+        expect(() => loadDesktopPackageEnvironment('win32', { DSH_DESKTOP_PRODUCT_ENV: productEnv }, directory))
+          .toThrow(`credential setting ${name} is not allowed in DSH_DESKTOP_PRODUCT_ENV; credentials stay in the platform file`)
+      })
+    },
+  )
 })
