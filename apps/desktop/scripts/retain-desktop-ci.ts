@@ -68,12 +68,18 @@ export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(
   const version = validateDesktopBuildVersion(required(env, 'PACKAGE_VERSION'), productVersion)
   const artifactPrefix = resolveDesktopArtifactPrefix(settings)
   const productName = resolveDesktopProductName(settings)
+  const updateKeyPrefix = ((preset === 'production' ? settings.DOWNLOAD_KEY_PREFIX_PROD : settings.DOWNLOAD_KEY_PREFIX_TEST)?.trim()
+    || 'dsh-desk')
+  const updateOrigin = (preset === 'production'
+    ? settings.DOWNLOAD_PROD_ORIGIN?.trim() || 'https://download.deepseek.com'
+    : settings.DOWNLOAD_TEST_ORIGIN?.trim()) || undefined
   const source: DesktopRetainedSource = {
     repository: required(env, 'GITHUB_REPOSITORY'), runId: required(env, 'GITHUB_RUN_ID'),
     attempt: required(env, 'GITHUB_RUN_ATTEMPT'), commit: required(env, 'PACKAGE_SOURCE_SHA'),
     workflowCommit: required(env, 'GITHUB_SHA'), sourceRef: required(env, 'PACKAGE_SOURCE_REF'),
     channel: resolveDesktopUpdateChannel(settings),
     runnerName: required(env, 'RUNNER_NAME'), target, preset, productVersion, version, artifactPrefix, productName,
+    ...(updateOrigin === undefined ? {} : { updateOrigin }), updateKeyPrefix,
     testReleaseId: preset === 'test' ? (settings.DOWNLOAD_TEST_RELEASE_ID || null) : null,
     qualification,
   }

@@ -28,10 +28,12 @@ export interface DesktopWebsiteInstaller {
  * @param route Pinned build identity from the credential-free routing job.
  * @param repository Repository expected by the workflow.
  * @param bucket Approved production COS bucket.
+ * @param origin Publication origin; omitted keeps the official production origin.
  * @returns An open verified installer; callers must close its handle in finally.
  */
 export async function prepareWebsiteInstaller(directory: string, manifest: DesktopRetainedManifest,
-  route: DesktopPublishRoute, repository: string, bucket: string): Promise<DesktopWebsiteInstaller> {
+  route: DesktopPublishRoute, repository: string, bucket: string,
+  origin = 'https://download.deepseek.com'): Promise<DesktopWebsiteInstaller> {
   const source = manifest.source
   if (source.channel !== 'stable' || route.preset !== 'production' || source.preset !== 'production'
     || source.repository !== repository || source.runId !== route.runId || source.attempt !== route.attempt
@@ -41,7 +43,8 @@ export async function prepareWebsiteInstaller(directory: string, manifest: Deskt
     || !/^(?:master|dsh-v[0-9][0-9A-Za-z.-]*)$/u.test(source.sourceRef)) {
     throw new Error('website installer: build identity or production qualification mismatch')
   }
-  const filename = desktopInstallerFilename(source.version, route.target)
+  const artifactPrefix = source.artifactPrefix ?? 'deepseek-harness'
+  const filename = desktopInstallerFilename(source.version, route.target, artifactPrefix)
   const contentType = {
     'linux-x64': 'application/octet-stream',
     'win-arm64': 'application/vnd.microsoft.portable-executable',
@@ -70,7 +73,7 @@ export async function prepareWebsiteInstaller(directory: string, manifest: Deskt
     const contentDisposition = `attachment; filename="${file.name}"`
     return { handle, digest, contentDisposition, md5: md5.digest('base64'), plan: {
       environment: 'production', target: route.target, version: source.version, commit: source.commit, dirty: false,
-      bucket, publicUrl: desktopWebsiteInstallerUrl(route.target),
+      bucket, publicUrl: desktopWebsiteInstallerUrl(route.target, origin),
       secretIdEnvName: 'DOWNLOAD_PROD_COS_SECRET_ID', secretKeyEnvName: 'DOWNLOAD_PROD_COS_SECRET_KEY',
       artifacts: [{ path, filename: file.name, key, channelMetadata: false,
         contentDisposition,

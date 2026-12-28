@@ -514,3 +514,103 @@ it('confirms a rollout after one stale GET without repeating the PUT', async () 
     await rm(f.root, { recursive: true, force: true })
   }
 })
+
+it('rolls out and summarizes a v5 production package with its retained prefix and product destination', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-rollout-v5-'))
+  try {
+    const directory = join(root, 'releases', '42', '1')
+    await mkdir(directory, { recursive: true })
+    const target = 'mac-arm64' as const
+    const version = '5.0.0'
+    const prefix = 'wandox-work'
+    const keyPrefix = 'v5'
+    const origin = 'https://download.wandox.com'
+    const payload = `${prefix}-${version}-${target}.zip`
+    const installer = `${prefix}-${version}-${target}.dmg`
+    const contents = dump({ version, files: [{ url: payload, ...digest('installer') }],
+      path: payload, sha512: digest('installer').sha512, releaseDate: '2026-12-28T00:00:00.000Z' })
+    const manifest: DesktopRetainedManifest = { schemaVersion: 1, source: {
+      repository: 'owner/repo', runId: '42', attempt: '1', commit: 'a'.repeat(40), workflowCommit: 'b'.repeat(40),
+      sourceRef: 'master', runnerName: 'runner', target, preset: 'production', channel: 'stable',
+      productVersion: version, version, testReleaseId: null, qualification: 'notarized',
+      artifactPrefix: prefix, productName: 'Wandox Work', updateOrigin: origin, updateKeyPrefix: keyPrefix,
+    }, files: [
+      { name: 'stable-mac.yml', ...digest(contents) },
+      { name: payload, ...digest('installer') },
+      { name: installer, ...digest('dmg') },
+    ] }
+    await writeFile(join(directory, 'stable-mac.yml'), contents)
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest))
+    const config = join(root, 'config')
+    await mkdir(join(config, 'publishing'), { recursive: true })
+    await writeFile(join(config, 'publishing/production.json'), JSON.stringify({
+      edgeOneZoneId: 'zone-fixture', bucket: 'bucket-123', origin, credentialsFile: join(root, 'absent-credentials.json'),
+    }))
+    const route = { runId: '42', attempt: '1', commit: manifest.source.commit, sourceRef: 'master', runnerName: 'runner',
+      runnerLabel: 'dsh-runner', target, channel: 'stable', preset: 'production' }
+    const env = { RUNNER_NAME: 'runner', GITHUB_REPOSITORY: 'owner/repo', DSH_PACKAGING_CONFIG_DIR: config,
+      DESKTOP_PUBLISH_ROUTE: JSON.stringify(route), DESKTOP_ROLLOUT_STABLE: 'true', DESKTOP_ROLLOUT_DEVELOP: 'false',
+      DESKTOP_ROLLOUT_NIGHTLY: 'false', DESKTOP_ROLLOUT_PERCENTAGE: '30', DESKTOP_UPLOAD_WEBSITE: 'false',
+      GITHUB_OUTPUT: join(root, 'output'), GITHUB_STEP_SUMMARY: join(root, 'summary') }
+    const destination = `bucket-123/${origin}/${keyPrefix}/feeds/${target}/stable`
+    const record = await createDesktopPublicationRecord(join(root, 'upload-records'), {
+      repository: 'owner/repo', runId: '42', attempt: '1', destination, actor: 'operator',
+      operation: 'publish', reason: 'fixture', stagingPercentage: 10,
+    })
+    await record.record({ type: 'feeds-complete' })
+    const context = await prepareDesktopRolloutCi(env)
+    expect(context.plans).toHaveLength(1)
+    expect(context.plans[0]!.destination).toBe(destination)
+    expect(context.plan!.upload.artifacts[0].key).toBe(`${keyPrefix}/feeds/${target}/stable-mac.yml`)
+    expect(context.plan!.expected).toContain(`${origin}/${keyPrefix}/bin/${target}/stable/${payload}`)
+    await publishDesktopRolloutCi('check', env)
+    expect(await readFile(env.GITHUB_OUTPUT, 'utf8')).toContain('rollout-requested=true')
+
+    const websiteEnv = { ...env, DESKTOP_ROLLOUT_STABLE: 'false', DESKTOP_ROLLOUT_PERCENTAGE: '', DESKTOP_UPLOAD_WEBSITE: 'true' }
+    const websiteContext = await prepareDesktopRolloutCi(websiteEnv)
+    expect(websiteContext.website).toBe(true)
+    expect(websiteContext.plans).toEqual([])
+    await publishDesktopRolloutCi('check', websiteEnv)
+    const summary = await readFile(env.GITHUB_STEP_SUMMARY, 'utf8')
+    expect(summary).toContain('https://download.wandox.com/desktop/dsh-latest-macos-arm64.dmg')
+    expect(summary).not.toContain('download.deepseek.com')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it.each(['origin-mismatch', 'payload-prefix', 'website-installer'] as const)(
+  'rejects a v5 production manifest with %s mismatch', async (scenario) => {
+    const f = await fixture('mac-arm64', 'production', 'stable')
+    try {
+      const source = { ...f.manifest.source, artifactPrefix: 'wandox-work', updateOrigin: 'https://download.wandox.com', updateKeyPrefix: 'v5' }
+      if (scenario === 'origin-mismatch') source.updateOrigin = 'https://updates.example.com'
+      if (scenario === 'website-installer') source.updateOrigin = 'https://download.deepseek.com'
+      const manifest = { ...f.manifest, source }
+      if (scenario === 'payload-prefix' || scenario === 'website-installer') {
+        await writeFile(join(f.root, 'releases', '42', '1', 'manifest.json'), JSON.stringify(manifest))
+      }
+      if (scenario === 'payload-prefix') {
+        // Metadata still names the official payload while the manifest declares the v5 prefix.
+        const original = load(f.plan.expected) as Record<string, unknown>
+        expect(JSON.stringify(original)).toContain('deepseek-harness')
+        await expect(prepareDesktopRollout(f.directory, manifest, f.environment, 'stable'))
+          .rejects.toThrow('update metadata does not identify the retained payload')
+        return
+      }
+      const config = join(f.root, 'config')
+      await mkdir(join(config, 'publishing'), { recursive: true })
+      const origin = scenario === 'website-installer' ? 'https://download.deepseek.com' : 'https://download.wandox.com'
+      await writeFile(join(config, 'publishing/production.json'), JSON.stringify({
+        edgeOneZoneId: 'zone-fixture', bucket: 'bucket-123', origin, credentialsFile: join(f.root, 'absent'),
+      }))
+      const route = { ...manifest.source, runnerLabel: 'dsh-runner' }
+      const env = { RUNNER_NAME: 'runner', GITHUB_REPOSITORY: 'owner/repo', DSH_PACKAGING_CONFIG_DIR: config,
+        DESKTOP_PUBLISH_ROUTE: JSON.stringify(route), DESKTOP_UPLOAD_WEBSITE: scenario === 'website-installer' ? 'true' : 'false',
+        DESKTOP_ROLLOUT_STABLE: scenario === 'origin-mismatch' ? 'true' : 'false', DESKTOP_ROLLOUT_DEVELOP: 'false',
+        DESKTOP_ROLLOUT_NIGHTLY: 'false', DESKTOP_ROLLOUT_PERCENTAGE: scenario === 'origin-mismatch' ? '30' : '' }
+      if (scenario === 'origin-mismatch') {
+        await expect(prepareDesktopRolloutCi(env)).rejects.toThrow('production requires its fixed origin')
+      } else {
+        await expect(prepareDesktopRolloutCi(env)).rejects.toThrow('selected installer is absent from build manifest')
+      }
+    } finally { await rm(f.root, { recursive: true, force: true }) }
+  })

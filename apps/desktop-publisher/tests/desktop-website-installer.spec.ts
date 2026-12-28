@@ -126,3 +126,34 @@ it.each(['develop', 'nightly'] as const)('rejects a %s installer even when the r
   await expect(prepareWebsiteInstaller(f.directory, manifest, { ...f.route, channel }, 'owner/repo', 'production-123'))
     .rejects.toThrow('identity or production qualification mismatch')
 })
+
+it('selects and publishes a v5 installer using the retained prefix and configured origin', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'website-v5-installer-'))
+  roots.push(directory)
+  const bytes = Buffer.from('v5 installer bytes')
+  const route: DesktopPublishRoute = { runId: '12', attempt: '1', commit: 'a'.repeat(40), sourceRef: 'master',
+    channel: 'stable', runnerName: 'mini', runnerLabel: 'dsh-mini', target: 'mac-arm64', preset: 'production' }
+  const filename = 'wandox-work-5.0.0-mac-arm64.dmg'
+  await writeFile(join(directory, filename), bytes)
+  const manifest: DesktopRetainedManifest = { schemaVersion: 1, source: {
+    runId: route.runId, attempt: route.attempt, commit: route.commit, sourceRef: route.sourceRef,
+    channel: route.channel, runnerName: route.runnerName, target: route.target, preset: route.preset, repository: 'owner/repo',
+    workflowCommit: route.commit, productVersion: '5.0.0', version: '5.0.0', testReleaseId: null, qualification: 'notarized',
+    artifactPrefix: 'wandox-work', productName: 'Wandox Work', updateOrigin: 'https://download.wandox.com', updateKeyPrefix: 'v5',
+  }, files: [{ name: filename, size: bytes.length, sha512: createHash('sha512').update(bytes).digest('base64') }] }
+  const installer = await prepareWebsiteInstaller(directory, manifest, route, 'owner/repo', 'production-123', 'https://download.wandox.com')
+  try {
+    expect(installer.plan.publicUrl).toBe('https://download.wandox.com/desktop/dsh-latest-macos-arm64.dmg')
+    expect(installer.plan.artifacts).toHaveLength(1)
+    expect(installer.plan.artifacts[0]).toMatchObject({
+      filename, key: 'desktop/dsh-latest-macos-arm64.dmg', contentDisposition: `attachment; filename="${filename}"`,
+    })
+  } finally { await installer.handle.close() }
+})
+
+it('rejects a v5 manifest when only the official-prefixed installer is present', async () => {
+  const f = await fixture()
+  const manifest = { ...f.manifest, source: { ...f.manifest.source, artifactPrefix: 'wandox-work' } }
+  await expect(prepareWebsiteInstaller(f.directory, manifest, f.route, 'owner/repo', 'production-123'))
+    .rejects.toThrow('selected installer is absent from build manifest')
+})

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { resolveDesktopLocale } from '../src/locale.ts'
+import { readInstallerLocales, renderInstallerStrings } from '../scripts/installer-locales.mjs'
+import { renderInstallerIdentityHeader, renderInstallerIdentityNsh, resolveInstallerReportSlug } from '../scripts/installer-identity.mjs'
 import { desktopApplicationMenuTopLevelLabel, resolveDesktopProductName } from '../src/product-config.ts'
 
 const PRODUCT = 'Wandox Work'
@@ -59,5 +61,45 @@ describe('D-19 branded menu / about / quit copy', () => {
     expect(zh.quitActiveAndScheduledTasks).toBe(
       '当前正在运行的任务将会中断，且应用关闭期间，定时任务不会运行',
     )
+  })
+})
+
+describe('D-19 branded Windows installer native identity', () => {
+  it('renders branded identity files and installer strings without official product names', () => {
+    const header = renderInstallerIdentityHeader(PRODUCT)
+    const nsh = renderInstallerIdentityNsh(PRODUCT)
+    const strings = renderInstallerStrings(readInstallerLocales(), PRODUCT)
+    expect(resolveInstallerReportSlug(PRODUCT)).toBe('Wandox-Work')
+    expect(header).toContain('DSH_INSTALLER_PRODUCT_NAME_W L"Wandox Work"')
+    expect(header).toContain('DSH_INSTALLER_REPORT_SLUG_W L"Wandox-Work"')
+    expect(nsh).toContain('!define DSH_INSTALLER_PRODUCT_NAME "Wandox Work"')
+    expect(nsh).toContain('!define DSH_INSTALLER_REPORT_SLUG "Wandox-Work"')
+    expect(strings).toContain('Wandox Work')
+    for (const content of [header, nsh, strings]) {
+      expect(content).not.toMatch(/DeepSeek Harness|DeepSeek-Harness/u)
+    }
+  })
+
+  it('keeps official defaults in rendered installer strings and identity files', () => {
+    const header = renderInstallerIdentityHeader('DeepSeek Harness')
+    const nsh = renderInstallerIdentityNsh('DeepSeek Harness')
+    const strings = renderInstallerStrings(readInstallerLocales())
+    expect(header).toContain('DSH_INSTALLER_PRODUCT_NAME_W L"DeepSeek Harness"')
+    expect(nsh).toContain('!define DSH_INSTALLER_REPORT_SLUG "DeepSeek-Harness"')
+    expect(strings).toContain('DeepSeek Harness')
+  })
+
+  it('escapes non-ASCII product names as ASCII wide literals', () => {
+    const header = renderInstallerIdentityHeader('文心 Work')
+    expect(/^[\x20-\x7e\n\r]*$/u.test(header)).toBe(true)
+    expect(header).toContain('\\u6587\\u5fc3')
+  })
+
+  it('keeps official product literals out of the native installer runtime sources', () => {
+    for (const file of ['installer/restart-banner.h', 'installer/restart-status.h', 'installer/extract-report.h',
+      'installer/uninstall-report.h', 'installer/uninstall.nsh', 'scripts/installer.nsh', 'scripts/restart-banner.nsh']) {
+      const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+      expect(source, file).not.toMatch(/DeepSeek Harness|DeepSeek-Harness/u)
+    }
   })
 })

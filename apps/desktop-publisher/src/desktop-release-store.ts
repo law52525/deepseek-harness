@@ -8,6 +8,10 @@ import { z } from 'zod'
 
 const positiveId = z.string().regex(/^[1-9]\d*$/u)
 const filename = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u)
+const httpsOrigin = z.url().refine((value) => {
+  const url = new URL(value)
+  return url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+}, 'expected an HTTPS origin')
 const sourceSchema = z.strictObject({
   repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/u),
   runId: positiveId,
@@ -25,6 +29,9 @@ const sourceSchema = z.strictObject({
   // Optional for manifests retained before these product identity fields existed; omitted uses the official defaults.
   artifactPrefix: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u).optional(),
   productName: z.string().min(1).optional(),
+  // Optional update destination identity captured from the package settings; omitted uses official defaults.
+  updateOrigin: httpsOrigin.optional(),
+  updateKeyPrefix: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u).optional(),
   testReleaseId: z.string().regex(/^[a-f0-9]{32}$/u).nullable(),
   // Older retained manifests carry this flag; manual publication does not depend on it.
   publishRequested: z.boolean().optional(),

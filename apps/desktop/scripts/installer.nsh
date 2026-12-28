@@ -24,6 +24,11 @@ ManifestDPIAware true
   !endif
   !define /ifndef INSTALLER_STRINGS_FILE "${INSTALLER_SOURCE_DIR}\strings.nsh"
   !include "${INSTALLER_STRINGS_FILE}"
+  !if /FileExists "${INSTALLER_BUILD_DIR}\installer-identity.nsh"
+    !include "${INSTALLER_BUILD_DIR}\installer-identity.nsh"
+  !else
+    !include "${INSTALLER_SOURCE_DIR}\installer-identity-defaults.nsh"
+  !endif
   !ifdef BUILD_UNINSTALLER
     BrandingText " "
     SetFont "Segoe UI" 9

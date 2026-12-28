@@ -46,7 +46,17 @@ export async function prepareDesktopRollout(directory: string, manifest: Desktop
     throw /* plain-error: The packaging CLI reports invalid publication settings and exits. */ new Error('desktop rollout: Linux requires an AppImage')
   }
   const platform = ({ 'mac-arm64': 'darwin', 'mac-x64': 'darwin', 'win-x64': 'win32', 'win-arm64': 'win32', 'linux-x64': 'linux' } as const)[source.target]
-  const update = resolveDesktopUploadConfig({ ...environment, DSH_DESKTOP_UPDATE_CHANNEL: targetChannel },
+  const updateEnvironment: NodeJS.ProcessEnv = {
+    ...(source.updateOrigin === undefined
+      ? {}
+      : { [source.preset === 'production' ? 'DOWNLOAD_PROD_ORIGIN' : 'DOWNLOAD_TEST_ORIGIN']: source.updateOrigin }),
+    ...(source.updateKeyPrefix === undefined
+      ? {}
+      : { [source.preset === 'production' ? 'DOWNLOAD_KEY_PREFIX_PROD' : 'DOWNLOAD_KEY_PREFIX_TEST']: source.updateKeyPrefix }),
+    ...environment,
+    DSH_DESKTOP_UPDATE_CHANNEL: targetChannel,
+  }
+  const update = resolveDesktopUploadConfig(updateEnvironment,
     platform, source.target.slice(source.target.indexOf('-') + 1))
   if (update.environment !== source.preset) throw new Error('desktop rollout: environment differs from original package')
   const sourceFilename = desktopUpdateMetadataFilename(source.version, platform, source.channel)
@@ -59,7 +69,8 @@ export async function prepareDesktopRollout(directory: string, manifest: Desktop
     throw new Error('desktop rollout: retained update metadata differs from manifest')
   }
   const parsed = metadata(contents)
-  const payload = desktopUpdatePayloadFilename(source.version, source.target)
+  const artifactPrefix = source.artifactPrefix ?? 'deepseek-harness'
+  const payload = desktopUpdatePayloadFilename(source.version, source.target, artifactPrefix)
   const file = manifest.files.find(entry => entry.name === payload)
   const entry = parsed.files[0]
   if (parsed.version !== source.version || entry.url !== payload || !file

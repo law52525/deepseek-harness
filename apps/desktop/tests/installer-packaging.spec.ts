@@ -8,7 +8,9 @@ import { AppInfo, Packager } from 'app-builder-lib'
 import { expandMacro } from 'app-builder-lib/out/util/macroExpander.js'
 import { describe, expect, it, vi } from 'vitest'
 
-const { execute, write } = vi.hoisted(() => ({ execute: vi.fn(async () => undefined), write: vi.fn(async () => undefined) }))
+const { execute, write, mkdir } = vi.hoisted(() => ({
+  execute: vi.fn(async () => undefined), write: vi.fn(async (..._args: unknown[]) => undefined), mkdir: vi.fn(async () => undefined),
+}))
 vi.mock('node:child_process', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:child_process')>()
   const { promisify } = await import('node:util')
@@ -16,7 +18,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 })
 
 vi.mock('node:fs/promises', async importOriginal => ({
-  ...await importOriginal<typeof import('node:fs/promises')>(), writeFile: write,
+  ...await importOriginal<typeof import('node:fs/promises')>(), writeFile: write, mkdir,
 }))
 
 describe('installer preparation preserves application dependencies', () => {
@@ -67,6 +69,7 @@ describe('installer preparation preserves application dependencies', () => {
   it.each(['win32', 'darwin'] as const)('preserves installer metadata and dependency ownership on %s', async (platform) => {
     execute.mockClear()
     write.mockClear()
+    mkdir.mockClear()
     const env = {
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
@@ -118,15 +121,56 @@ describe('installer preparation preserves application dependencies', () => {
       await packager.installAppDependencies(process.platform === 'win32' ? Platform.LINUX : Platform.WINDOWS, Arch.x64)
       expect(packager.areNodeModulesHandledExternally).toBe(false)
       expect(execute).toHaveBeenCalledTimes(platform === 'win32' ? 1 : 0)
-      expect(write).toHaveBeenCalledTimes(platform === 'win32' ? 1 : 0)
+      expect(mkdir).toHaveBeenCalledTimes(platform === 'win32' ? 1 : 0)
+      expect(write).toHaveBeenCalledTimes(platform === 'win32' ? 3 : 0)
       if (platform === 'win32') {
         expect(write).toHaveBeenCalledWith(expect.stringMatching(/installer-ui[\\/]strings\.nsh$/u),
           expect.stringContaining('LangString INSTALLER_INSTALL ${LANG_JAPANESE}'), 'utf8')
+        expect(write).toHaveBeenCalledWith(expect.stringMatching(/installer-ui[\\/]installer-identity\.generated\.h$/u),
+          expect.stringContaining('DSH_INSTALLER_PRODUCT_NAME_W L"DeepSeek Harness"'), 'utf8')
+        expect(write).toHaveBeenCalledWith(expect.stringMatching(/installer-ui[\\/]installer-identity\.nsh$/u),
+          expect.stringContaining('!define DSH_INSTALLER_REPORT_SLUG "DeepSeek-Harness"'), 'utf8')
       }
     } finally {
       vi.unstubAllEnvs()
       vi.restoreAllMocks()
     }
+  })
+
+  it('replaces official installer strings and native identity with the branded product', async () => {
+    execute.mockClear()
+    write.mockClear()
+    mkdir.mockClear()
+    const brand = join(tmpdir(), 'wandox-installer-brand')
+    const env = {
+      DSH_DESKTOP_APP_ID: 'com.wandox.harness',
+      DSH_DESKTOP_PRODUCT_NAME: 'Wandox Work',
+      DSH_DESKTOP_ARTIFACT_PREFIX: 'wandox-work',
+      DSH_DESKTOP_PROTOCOL_SCHEME: 'wandox',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://test-ai-api.wandox.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+      DSH_DESKTOP_TARGET_PLATFORM: 'win32',
+      DSH_DESKTOP_TARGET_ARCH: 'x64',
+      DSH_DESKTOP_UNSIGNED: '1',
+      DSH_DESKTOP_BRAND_RESOURCES: brand,
+    }
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const config = createElectronBuilderConfig(env, 'win32', 'x64')
+    await config.beforeBuild()
+    expect(mkdir).toHaveBeenCalledOnce()
+    expect(write).toHaveBeenCalledTimes(3)
+    const written = new Map(write.mock.calls.map(call => [String(call[0]), String(call[1])]))
+    const identityHeader = [...written.entries()].find(([path]) => path.endsWith('installer-identity.generated.h'))?.[1] ?? ''
+    const identityNsh = [...written.entries()].find(([path]) => path.endsWith('installer-identity.nsh'))?.[1] ?? ''
+    const strings = [...written.entries()].find(([path]) => path.endsWith('strings.nsh'))?.[1] ?? ''
+    expect(identityHeader).toContain('DSH_INSTALLER_PRODUCT_NAME_W L"Wandox Work"')
+    expect(identityHeader).toContain('DSH_INSTALLER_REPORT_SLUG_W L"Wandox-Work"')
+    expect(identityNsh).toContain('!define DSH_INSTALLER_PRODUCT_NAME "Wandox Work"')
+    expect(identityNsh).toContain('!define DSH_INSTALLER_REPORT_SLUG "Wandox-Work"')
+    for (const content of [identityHeader, identityNsh, strings]) {
+      expect(content).not.toMatch(/DeepSeek Harness|DeepSeek-Harness/u)
+    }
+    expect(strings).toContain('Wandox Work')
   })
 
   it('names unsigned Windows artifacts so they cannot pass for release builds', async () => {

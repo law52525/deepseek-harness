@@ -3,10 +3,11 @@
 #include <commdlg.h>
 #include "uninstall-data.h"
 #include "extract-report.h"
+#include "installer-identity.h"
 
 namespace uninstall_report {
 struct Session {
-    std::wstring text = L"DeepSeek Harness uninstall report\r\n";
+    std::wstring text = std::wstring(DSH_INSTALLER_PRODUCT_NAME_W) + L" uninstall report\r\n";
     std::wstring path;
     bool issues = false;
     bool mainBlocked = false;
@@ -58,7 +59,7 @@ inline UINT Width(HWND parent) {
 }
 inline bool Save(HWND parent, Session& session, LPCWSTR caption, LPCWSTR failed) {
     for (;;) {
-        WCHAR filename[32768] = L"DeepSeek-Harness-uninstall-report.txt";
+        WCHAR filename[32768] = DSH_INSTALLER_REPORT_SLUG_W L"-uninstall-report.txt";
         OPENFILENAMEW picker{};
         picker.lStructSize = sizeof(picker);
         picker.hwndOwner = parent;

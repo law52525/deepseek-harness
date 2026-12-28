@@ -57,10 +57,11 @@ export function desktopLatestInstallerFilename(target) {
 /**
  * Resolve the production website installer URL shared by approval, upload and purge.
  * @param {'mac-arm64' | 'mac-x64' | 'win-x64' | 'win-arm64' | 'linux-x64'} target Supported Desktop target.
+ * @param {string} origin Publication origin; omitted keeps the official production origin.
  * @returns {string} Fixed production download URL.
  */
-export function desktopWebsiteInstallerUrl(target) {
-  return `${UPDATE_ENVIRONMENTS.production.defaultOrigin}/desktop/${desktopLatestInstallerFilename(target)}`
+export function desktopWebsiteInstallerUrl(target, origin = UPDATE_ENVIRONMENTS.production.defaultOrigin) {
+  return `${origin}/desktop/${desktopLatestInstallerFilename(target)}`
 }
 
 /**

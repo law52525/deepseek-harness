@@ -80,7 +80,7 @@ it.each(['test', 'production'] as const)('retains and plans a %s v5 package with
     const manifest = await verifyRetainedDesktopRelease(desktopReleasesRoot(env), '123', '2')
     expect(manifest.source).toMatchObject({
       productVersion: '5.0.0', version, artifactPrefix: 'wandox-work', productName: 'Wandox Work', preset,
-      testReleaseId: null,
+      updateOrigin: origin, updateKeyPrefix: prefix, testReleaseId: null,
     })
     expect(manifest.files.map(file => file.name)).toEqual([
       `${base}.dmg`, `${base}.zip`, `${base}.zip.blockmap`, `${target}-release.json`, 'stable-mac.yml',

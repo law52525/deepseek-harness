@@ -1,9 +1,10 @@
 import { readInstallerLocales, renderInstallerStrings } from './installer-locales.mjs'
+import { renderInstallerIdentityHeader, renderInstallerIdentityNsh } from './installer-identity.mjs'
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
@@ -273,19 +274,23 @@ export function createElectronBuilderConfig(
     electronFuses: { runAsNode: true },
     beforeBuild: async () => {
       if (resolvedPlatform !== 'win32') return true
+      const installerOutput = join(buildPaths.root, 'installer-ui')
+      // Native UI compiles the product identity header; NSIS consumes the matching defines for uninstall reports.
+      await mkdir(installerOutput, { recursive: true })
+      await writeFile(join(installerOutput, 'installer-identity.generated.h'),
+        renderInstallerIdentityHeader(productName), 'utf8')
+      await writeFile(join(installerOutput, 'installer-identity.nsh'),
+        renderInstallerIdentityNsh(productName), 'utf8')
       await promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         fileURLToPath(new URL('./prepare-windows-installer.ps1', import.meta.url)),
-        '-OutputDirectory', join(buildPaths.root, 'installer-ui'),
+        '-OutputDirectory', installerOutput,
         ...brandResources === undefined ? [] : ['-BrandDirectory', brandResources]], {
         env: scrubWindowsSigningEnvironment(env), windowsHide: true,
       })
-      const installerStrings = renderInstallerStrings(readInstallerLocales())
-      await writeFile(join(buildPaths.root, 'installer-ui', 'strings.nsh'),
-        productName === DEFAULT_PRODUCT_NAME
-          ? installerStrings
-          : installerStrings.split(DEFAULT_PRODUCT_NAME).join(productName), 'utf8')
+      await writeFile(join(installerOutput, 'strings.nsh'),
+        renderInstallerStrings(readInstallerLocales(), productName), 'utf8')
       if (windowsSigner !== undefined) {
-        await windowsSigner({ path: join(buildPaths.root, 'installer-ui', 'window-frame.dll'), hash: 'sha256', isNest: false })
+        await windowsSigner({ path: join(installerOutput, 'window-frame.dll'), hash: 'sha256', isNest: false })
       }
       // A falsy result tells electron-builder to omit its production node_modules collection.
       return true

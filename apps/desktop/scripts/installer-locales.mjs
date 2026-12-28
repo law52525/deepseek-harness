@@ -1,6 +1,7 @@
 /** Per-language JSON resources shared by NSIS packaging, native UI tests and the i18n check. */
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { DEFAULT_INSTALLER_PRODUCT_NAME } from './installer-identity.mjs'
 
 const defaultDirectory = fileURLToPath(new URL('../installer/locales/', import.meta.url))
 
@@ -62,13 +63,16 @@ export function readInstallerLocales(directory = defaultDirectory) {
 /**
  * Generate guarded NSIS LangString declarations from validated JSON resources.
  * @param {ReturnType<typeof readInstallerLocales>} locales - Resources for all languages or one isolated native-test build.
+ * @param {string} productName - Product display name replacing the official locale name.
  * @returns {string} UTF-8 NSIS source, with literal dollar signs, quotes and line breaks escaped.
  */
-export function renderInstallerStrings(locales) {
+export function renderInstallerStrings(locales, productName = DEFAULT_INSTALLER_PRODUCT_NAME) {
   const escape = (/** @type {string} */ text) => text.replace(/\$|"|\r|\n/gu, character => ({ '$': '$$', '"': '$\\"', '\r': '$\\r', '\n': '$\\n' })[character])
+  const localize = (/** @type {string} */ text) => productName === DEFAULT_INSTALLER_PRODUCT_NAME
+    ? text : text.split(DEFAULT_INSTALLER_PRODUCT_NAME).join(productName)
   return '; Generated from installer/locales/*.json.\n' + locales.map(locale =>
     `!ifdef LANG_${locale.nsisLanguage}\n` + Object.entries(locale.strings).map(([key, text]) =>
-      `LangString ${key} \${LANG_${locale.nsisLanguage}} "${escape(text)}"\n`).join('') + '!endif\n').join('')
+      `LangString ${key} \${LANG_${locale.nsisLanguage}} "${escape(localize(text))}"\n`).join('') + '!endif\n').join('')
 }
 
 if (import.meta.main) {

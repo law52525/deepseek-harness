@@ -7,6 +7,7 @@ import * as desktopCos from '@deepseek-ai/dsh-desktop-publisher/desktop-cos.ts'
 import { answer, cosError, startCosLoopback } from './cos-loopback.ts'
 import { teo } from 'tencentcloud-sdk-nodejs-teo'
 import { publishWebsiteCi, websiteApproval } from '@deepseek-ai/dsh-desktop-publisher/publish-website-ci.ts'
+import { readRetainedDesktopManifest } from '@deepseek-ai/dsh-desktop-publisher/desktop-release-store.ts'
 
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }))
 afterEach(() => vi.restoreAllMocks())
@@ -128,5 +129,37 @@ it.each(['accepted', 'unconfirmed', 'incomplete', 'wrong-journal', 'upload', 'pu
     expect(JSON.parse(await readFile(join(records, 'state.json'), 'utf8'))).toMatchObject({ upload: 'uploaded', purge: { status: 'unknown' } })
     await expect(await readFile(summary, 'utf8')).toMatchFileSnapshot(`./expected/website-purge-${scenario}.md`)
     expect(await readFile(summary, 'utf8')).not.toContain('fixture-key')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it.each(['match', 'mismatch'] as const)('validates the retained product origin before website %s publication', async (scenario) => {
+  const root = await mkdtemp(join(tmpdir(), 'website-ci-v5-'))
+  try {
+    const config = join(root, 'packaging')
+    await mkdir(join(config, 'publishing'), { recursive: true })
+    await mkdir(join(root, 'releases', '12', '1'), { recursive: true })
+    await writeFile(join(root, 'credentials.json'), JSON.stringify({ secretId: 'fixture-id', secretKey: 'fixture-key' }))
+    await writeFile(join(config, 'publishing', 'production.json'), JSON.stringify({
+      edgeOneZoneId: 'zone-fixture', bucket: 'production-123',
+      origin: scenario === 'match' ? 'https://download.wandox.com' : 'https://download.deepseek.com',
+      credentialsFile: join(root, 'credentials.json'),
+    }))
+    const route = { runId: '12', attempt: '1', commit: 'a'.repeat(40), sourceRef: 'master', channel: 'stable',
+      runnerName: 'mini', runnerLabel: 'dsh-mini', target: 'mac-arm64', preset: 'production' }
+    const manifest = { schemaVersion: 1, source: { repository: 'owner/repo', runId: '12', attempt: '1', commit: route.commit,
+      workflowCommit: route.commit, sourceRef: 'master', channel: route.channel, runnerName: 'mini', target: 'mac-arm64',
+      preset: 'production', productVersion: '5.0.0', version: '5.0.0', testReleaseId: null, qualification: 'notarized',
+      artifactPrefix: 'wandox-work', productName: 'Wandox Work', updateOrigin: 'https://download.wandox.com', updateKeyPrefix: 'v5' },
+    files: [{ name: 'wandox-work-5.0.0-mac-arm64.dmg', size: 1, sha512: createHash('sha512').update('x').digest('base64') }] }
+    await writeFile(join(root, 'releases', '12', '1', 'manifest.json'), JSON.stringify(manifest))
+    const retained = await readRetainedDesktopManifest(join(root, 'releases'), '12', '1')
+    const env = { RUNNER_NAME: 'mini', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '99', GITHUB_RUN_ATTEMPT: '1',
+      DSH_PACKAGING_CONFIG_DIR: config, DESKTOP_PUBLISH_ROUTE: JSON.stringify(route),
+      DESKTOP_WEBSITE_APPROVAL: websiteApproval(retained, 'production-123') }
+    if (scenario === 'mismatch') {
+      await expect(publishWebsiteCi('purge', env)).rejects.toThrow('production requires its fixed origin')
+    } else {
+      await expect(publishWebsiteCi('purge', env)).rejects.toThrow('upload completion is not confirmed')
+    }
   } finally { await rm(root, { recursive: true, force: true }) }
 })

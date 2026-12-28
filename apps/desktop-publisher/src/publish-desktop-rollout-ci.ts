@@ -80,18 +80,27 @@ export async function prepareDesktopRolloutCi(env: NodeJS.ProcessEnv) {
     || !desktopReleaseQualificationMatches(source.target, source.qualification)) {
     throw new Error('desktop rollout: repository or release qualification mismatch')
   }
-  const config = await readDesktopPublishConfig(z.string().parse(env.DSH_PACKAGING_CONFIG_DIR), source.preset)
+  const expectedProductionOrigin = source.preset === 'production' ? source.updateOrigin : undefined
+  const config = await readDesktopPublishConfig(z.string().parse(env.DSH_PACKAGING_CONFIG_DIR), source.preset,
+    expectedProductionOrigin)
+  if (source.preset === 'test' && source.updateOrigin !== undefined && config.origin !== source.updateOrigin) {
+    throw new Error('desktop rollout: publication origin differs from retained package origin')
+  }
+  const artifactPrefix = source.artifactPrefix ?? 'deepseek-harness'
   const zoneId = website ? requireDesktopEdgeOneZoneId(config) : undefined
   if (website) {
-    const installerFilename = desktopInstallerFilename(source.version, source.target)
+    const installerFilename = desktopInstallerFilename(source.version, source.target, artifactPrefix)
     if (!manifest.files.some(file => file.name === installerFilename)) {
       throw new Error('desktop rollout: selected installer is absent from build manifest')
     }
   }
+  const updateKeyPrefix = source.updateKeyPrefix ?? 'dsh-desk'
   const environment = source.preset === 'test'
     ? { DSH_DESKTOP_AUTO_UPDATE_ENV: 'test', DOWNLOAD_TEST_ORIGIN: config.origin,
-      DOWNLOAD_TEST_RELEASE_ID: source.testReleaseId ?? '', DOWNLOAD_TEST_COS_BUCKET: config.bucket }
-    : { DSH_DESKTOP_AUTO_UPDATE_ENV: 'production', DOWNLOAD_PROD_COS_BUCKET: config.bucket }
+      DOWNLOAD_TEST_RELEASE_ID: source.testReleaseId ?? '', DOWNLOAD_TEST_COS_BUCKET: config.bucket,
+      DOWNLOAD_KEY_PREFIX_TEST: updateKeyPrefix }
+    : { DSH_DESKTOP_AUTO_UPDATE_ENV: 'production', DOWNLOAD_PROD_ORIGIN: config.origin,
+      DOWNLOAD_PROD_COS_BUCKET: config.bucket, DOWNLOAD_KEY_PREFIX_PROD: updateKeyPrefix }
   const recordsRoot = join(dirname(root), 'upload-records')
   const plans = []
   for (const channel of channels) {
@@ -161,7 +170,7 @@ export async function publishDesktopRolloutCi(mode: 'check' | 'apply' | 'website
         '',
         `目标放量比例：${targetLine}。`,
         '',
-        `官网：${website ? `${desktopWebsiteInstallerUrl(route.target)}（上传安装包并刷新缓存）` : '不变'}。${websiteNote}`,
+        `官网：${website ? `${desktopWebsiteInstallerUrl(route.target, config.origin)}（上传安装包并刷新缓存）` : '不变'}。${websiteNote}`,
         '',
         checkLine,
         '',
