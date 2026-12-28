@@ -22,6 +22,8 @@ const sourceSchema = z.strictObject({
   preset: z.enum(['test', 'production']),
   productVersion: z.string().min(1),
   version: z.string().min(1),
+  // Optional for manifests retained before product artifact prefixes existed; omitted means the official prefix.
+  artifactPrefix: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u).optional(),
   testReleaseId: z.string().regex(/^[a-f0-9]{32}$/u).nullable(),
   // Older retained manifests carry this flag; manual publication does not depend on it.
   publishRequested: z.boolean().optional(),

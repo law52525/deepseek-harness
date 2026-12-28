@@ -18,17 +18,33 @@ const schema = z.strictObject({
 /** Public machine configuration; all secret fields are file references. */
 export type DesktopPublishConfig = z.infer<typeof schema>
 
+/** Official production download origin when the packaging product identity sets no override. */
+const OFFICIAL_PRODUCTION_ORIGIN = 'https://download.deepseek.com'
+
 /**
  * Read one named deployment without opening referenced credential files.
  * @param configRoot Absolute machine packaging configuration directory.
  * @param preset Selected deployment from the retained package.
- * @returns Validated public configuration; production requires the fixed download origin.
+ * @param expectedProductionOrigin Product packaging origin for production; omitted keeps the official fixed origin.
+ * @returns Validated public configuration; production requires its fixed download origin.
  */
-export async function readDesktopPublishConfig(configRoot: string, preset: 'test' | 'production'): Promise<DesktopPublishConfig> {
+export async function readDesktopPublishConfig(
+  configRoot: string,
+  preset: 'test' | 'production',
+  expectedProductionOrigin?: string,
+): Promise<DesktopPublishConfig> {
   if (!isAbsolute(configRoot)) throw new Error('desktop publish: configuration root must be absolute')
   const config = schema.parse(JSON.parse(await readFile(join(configRoot, 'publishing', `${preset}.json`), 'utf8')))
   if (preset === 'production') {
-    z.literal('https://download.deepseek.com', { error: 'desktop publish: production requires its fixed origin' }).parse(config.origin)
+    const fixed = expectedProductionOrigin ?? OFFICIAL_PRODUCTION_ORIGIN
+    let parsed: URL
+    try { parsed = new URL(fixed) }
+    catch { throw new Error('desktop publish: production expected origin must be an HTTPS origin without credentials, path, query, or fragment') }
+    if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== ''
+      || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+      throw new Error('desktop publish: production expected origin must be an HTTPS origin without credentials, path, query, or fragment')
+    }
+    z.literal(fixed, { error: 'desktop publish: production requires its fixed origin' }).parse(config.origin)
   }
   return config
 }

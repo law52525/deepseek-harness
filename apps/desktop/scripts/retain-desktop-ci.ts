@@ -7,7 +7,8 @@ import { desktopReleasesRoot } from '@deepseek-ai/dsh-desktop-publisher/desktop-
 import { desktopBuildRecordFilename, desktopUpdateMetadataFilename, resolveDesktopUpdateChannel } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
 import { retainDesktopRelease, type DesktopRetainedSource } from '@deepseek-ai/dsh-desktop-publisher/desktop-release-store.ts'
-import { validateDesktopBuildVersion } from './desktop-build-version.mjs'
+import { resolveDesktopProductVersion, validateDesktopBuildVersion } from './desktop-build-version.mjs'
+import { resolveDesktopArtifactPrefix } from '../src/product-config.ts'
 import { desktopPublishRunnersSchema } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-targets.ts'
 import { desktopPublishQualificationError } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-qualification.mjs'
 
@@ -57,13 +58,15 @@ export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(
   else if (windows) qualification = env.PACKAGE_SIGNING === 'signed' ? 'signed' : 'unsigned'
   else qualification = env.PACKAGE_SKIP_NOTARIZATION === 'true' ? 'unnotarized' : 'notarized'
   const product: { version: string } = JSON.parse(await readFile(join(appRoot, 'package.json'), 'utf8'))
-  const version = validateDesktopBuildVersion(required(env, 'PACKAGE_VERSION'), product.version)
+  const productVersion = resolveDesktopProductVersion(settings, product.version)
+  const version = validateDesktopBuildVersion(required(env, 'PACKAGE_VERSION'), productVersion)
+  const artifactPrefix = resolveDesktopArtifactPrefix(settings)
   const source: DesktopRetainedSource = {
     repository: required(env, 'GITHUB_REPOSITORY'), runId: required(env, 'GITHUB_RUN_ID'),
     attempt: required(env, 'GITHUB_RUN_ATTEMPT'), commit: required(env, 'PACKAGE_SOURCE_SHA'),
     workflowCommit: required(env, 'GITHUB_SHA'), sourceRef: required(env, 'PACKAGE_SOURCE_REF'),
     channel: resolveDesktopUpdateChannel(settings),
-    runnerName: required(env, 'RUNNER_NAME'), target, preset, productVersion: product.version, version,
+    runnerName: required(env, 'RUNNER_NAME'), target, preset, productVersion, version, artifactPrefix,
     testReleaseId: preset === 'test' ? (settings.DOWNLOAD_TEST_RELEASE_ID || null) : null,
     qualification,
   }
@@ -72,14 +75,14 @@ export async function retainDesktopCi(env: NodeJS.ProcessEnv, appRoot = resolve(
   const mode = qualification === 'unsigned' ? 'unsigned-artifacts' : qualification === 'unnotarized' ? 'unnotarized-artifacts' : 'artifacts'
   const artifacts = appRoot === resolve(import.meta.dirname, '..')
     ? join(paths.root, mode) : join(appRoot, '.desktop-build', 'targets', target, mode)
-  const base = `deepseek-harness-${version}-${target}`
+  const base = `${artifactPrefix}-${version}-${target}`
   const debugSuffix = qualification === 'unnotarized' ? '-unnotarized' : qualification === 'unsigned' ? '-unsigned' : ''
   let names: string[]
   let verifyCopies: ((directory: string) => Promise<void>) | undefined
   if (linux) {
     const validate = async (directory: string) => {
       const release = await validateDesktopUploadFiles(target, {
-        environment: settings, artifactsRoot: directory, packagedProductVersion: product.version,
+        environment: settings, artifactsRoot: directory, packagedProductVersion: productVersion,
       })
       if (release.version !== version || release.commit !== source.commit) throw new Error('desktop retention: completion record differs from package identity')
       return release

@@ -16,6 +16,10 @@ import { desktopPublicationFailure } from '@deepseek-ai/dsh-desktop-publisher/de
 import { desktopPublicationSummary } from './desktop-publication-summary.ts'
 import { websiteApproval } from '@deepseek-ai/dsh-desktop-publisher/publish-website-ci.ts'
 import { desktopPublishQualificationError } from '@deepseek-ai/dsh-desktop-publisher/desktop-publish-qualification.mjs'
+import { resolveDesktopAutoUpdateConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
+import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { desktopTargetPlatform } from './desktop-build-paths.mjs'
+import { resolveDesktopArtifactPrefix } from '../src/product-config.ts'
 
 const deploymentEnvironmentSchema = z.enum(['desktop-test', 'desktop-production', 'desktop-production-nightly'])
 const routeSchema = z.object({ runId: z.string(), attempt: z.string(), commit: z.string(), runnerName: z.string(),
@@ -83,12 +87,30 @@ export async function prepareDesktopPublication(
   const diagnostic = desktopPublishQualificationError(source.qualification)
   if (diagnostic) throw new Error(diagnostic)
   if (source.qualification !== desktopReleaseQualification(source.target)) throw new Error('desktop publish: package qualification does not match its platform')
-  const config = await readDesktopPublishConfig(env.DSH_PACKAGING_CONFIG_DIR!, source.preset)
+  const targetPlatform = desktopTargetPlatform(source.target)
+  const settings = loadDesktopPackageEnvironment(targetPlatform.platform, {
+    ...env,
+    DSH_PACKAGING_PRESET: source.preset,
+  }, undefined, { unsigned: true })
+  const artifactPrefix = source.artifactPrefix ?? resolveDesktopArtifactPrefix(settings)
+  const configuredPrefix = settings.DSH_DESKTOP_ARTIFACT_PREFIX?.trim()
+  if (configuredPrefix !== undefined && configuredPrefix !== '' && configuredPrefix !== artifactPrefix) {
+    throw new Error(`desktop publish: product artifact prefix ${configuredPrefix} differs from retained package prefix ${artifactPrefix}`)
+  }
+  const expectedProductionOrigin = source.preset === 'production'
+    ? resolveDesktopAutoUpdateConfig({ ...settings, DSH_DESKTOP_AUTO_UPDATE_ENV: 'production' }, targetPlatform.platform, targetPlatform.arch).origin
+    : undefined
+  const config = await readDesktopPublishConfig(env.DSH_PACKAGING_CONFIG_DIR!, source.preset, expectedProductionOrigin)
   const directory = retainedDesktopPath(root, route.runId, route.attempt)
-  const environment = source.preset === 'test'
-    ? { DSH_DESKTOP_AUTO_UPDATE_ENV: 'test', DOWNLOAD_TEST_ORIGIN: config.origin,
-      DOWNLOAD_TEST_RELEASE_ID: source.testReleaseId ?? '', DOWNLOAD_TEST_COS_BUCKET: config.bucket }
-    : { DSH_DESKTOP_AUTO_UPDATE_ENV: 'production', DOWNLOAD_PROD_COS_BUCKET: config.bucket }
+  const environment: NodeJS.ProcessEnv = {
+    DSH_DESKTOP_ARTIFACT_PREFIX: artifactPrefix,
+    ...(settings.DOWNLOAD_KEY_PREFIX_PROD === undefined ? {} : { DOWNLOAD_KEY_PREFIX_PROD: settings.DOWNLOAD_KEY_PREFIX_PROD }),
+    ...(settings.DOWNLOAD_KEY_PREFIX_TEST === undefined ? {} : { DOWNLOAD_KEY_PREFIX_TEST: settings.DOWNLOAD_KEY_PREFIX_TEST }),
+    ...(source.preset === 'test'
+      ? { DSH_DESKTOP_AUTO_UPDATE_ENV: 'test', DOWNLOAD_TEST_ORIGIN: config.origin,
+        DOWNLOAD_TEST_RELEASE_ID: source.testReleaseId ?? '', DOWNLOAD_TEST_COS_BUCKET: config.bucket }
+      : { DSH_DESKTOP_AUTO_UPDATE_ENV: 'production', DOWNLOAD_PROD_ORIGIN: config.origin, DOWNLOAD_PROD_COS_BUCKET: config.bucket }),
+  }
   const plans = []
   for (const channel of channels) {
     const plan = await createDesktopUploadPlan(source.target, {

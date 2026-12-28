@@ -22,6 +22,22 @@ it('reads public settings without opening the absent credential file and checks 
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+it('accepts a packaged product production origin only when the packaging settings select it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'publish-config-'))
+  try {
+    await mkdir(join(root, 'publishing'))
+    const config = { bucket: 'test-1250000000', origin: 'https://download.wandox.com', credentialsFile: join(root, 'absent.json') }
+    await writeFile(join(root, 'publishing/production.json'), JSON.stringify(config))
+    await expect(readDesktopPublishConfig(root, 'production')).rejects.toThrow(/fixed origin/u)
+    await expect(readDesktopPublishConfig(root, 'production', 'https://download.wandox.com'))
+      .resolves.toMatchObject({ origin: 'https://download.wandox.com' })
+    await expect(readDesktopPublishConfig(root, 'production', 'https://download.deepseek.com'))
+      .rejects.toThrow(/fixed origin/u)
+    await expect(readDesktopPublishConfig(root, 'production', 'http://download.wandox.com'))
+      .rejects.toThrow(/HTTPS origin/u)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 it('does not include malformed credential contents in errors', async () => {
   const root = await mkdtemp(join(tmpdir(), 'publish-config-'))
   try {
