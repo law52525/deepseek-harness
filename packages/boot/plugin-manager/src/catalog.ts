@@ -1,5 +1,5 @@
 /** Which bundles Plugins lists, and the English display fields shared by model-facing bundle catalogs. */
-import { DESKTOP_ONLY_BUNDLES, HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
+import { CONNECTOR_BUNDLES, DESKTOP_ONLY_BUNDLES, HIDDEN_BUNDLES } from '@deepseek-ai/dsh-official-bundles'
 import type { BundleInfo } from './types.ts'
 
 /**
@@ -12,11 +12,14 @@ import type { BundleInfo } from './types.ts'
  * default has one while the profile selects or installs it.
  */
 export function listedInPlugins(
-  bundle: Pick<BundleInfo, 'name' | 'official' | 'listedByDefault' | 'enabled' | 'installed' | 'error'>,
+  bundle: Pick<BundleInfo, 'name' | 'official' | 'listedByDefault' | 'availability' | 'enabled' | 'installed' | 'error'>,
   desktop: boolean,
 ): boolean {
   if (HIDDEN_BUNDLES.has(bundle.name) || (!desktop && DESKTOP_ONLY_BUNDLES.has(bundle.name))) return false
   if (bundle.listedByDefault === false && !bundle.enabled && !bundle.installed) return false
+  // A connector carried by the installation is readable and selected without a profile dependency; list it so Plugins
+  // opens its bundle detail instead of the connector's install preview.
+  if (bundle.availability !== 'missing' && CONNECTOR_BUNDLES.some(name => name === bundle.name)) return true
   return bundle.official || bundle.installed || bundle.error !== undefined
 }
 

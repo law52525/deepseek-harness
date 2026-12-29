@@ -44,4 +44,12 @@ describe.each(hosts)('the bundles Plugins lists in %s', (_host, desktop) => {
     expect(listedInPlugins(bundle({ ...thirdParty, installed: true }), desktop)).toBe(true)
     expect(listedInPlugins(bundle({ ...thirdParty, enabled: true, error: { code: 'not-bundle' } }), desktop)).toBe(true)
   })
+
+  it('include a readable connector bundle even when the profile declares no dependency on it', () => {
+    const connector = { name: '@deepseek-ai/dsh-dingtalk', official: false, optional: false } satisfies Partial<BundleInfo>
+    expect(listedInPlugins(bundle({ ...connector, availability: 'installation', enabled: true }), desktop)).toBe(true)
+    expect(listedInPlugins(bundle({ ...connector, availability: 'profile', enabled: true }), desktop)).toBe(true)
+    expect(listedInPlugins(bundle({ ...connector, availability: 'installation', enabled: false }), desktop)).toBe(true)
+    expect(listedInPlugins(bundle({ ...connector, availability: 'missing', enabled: true }), desktop)).toBe(false)
+  })
 })

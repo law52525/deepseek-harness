@@ -18,6 +18,13 @@ function bundle(name: string, installed: boolean, enabled: boolean): BundleInfo 
   }
 }
 
+function shipped(name: string, enabled: boolean): BundleInfo {
+  return {
+    name, official: false, availability: 'installation', enabled, installed: false,
+    optional: false, removable: false, rows: [], overrides: [],
+  }
+}
+
 function switched(target: string, application: ChangeResult['application']): SwitchAnswer {
   return { ok: true, value: { changed: application === 'applied', application, stage: 'enable', target } }
 }
@@ -58,6 +65,20 @@ it('reads each connector as missing, installed, or on, once, and only after the 
   expect(face.hooks.connectors.getSnapshot().connectors).toEqual(expected)
   face.ensure()
   expect(listBundles).toHaveBeenCalledOnce()
+})
+
+it('reads installation-supplied connectors as installed or enabled, and keeps unlisted or missing ones missing', async () => {
+  const DINGTALK = '@deepseek-ai/dsh-dingtalk'
+  const FEISHU = '@deepseek-ai/dsh-feishu'
+  const WECOM = '@deepseek-ai/dsh-wecom'
+  const { face } = bench(Promise.resolve({ ok: true, value: [
+    shipped(DINGTALK, true), shipped(FEISHU, false), bundle(TENCENT_DOCS, false, true),
+  ] }))
+  face.ensure()
+  await vi.waitFor(() => { expect(face.hooks.connectors.getSnapshot().status).toBe('ready') })
+  expect(face.hooks.connectors.getSnapshot().connectors).toMatchObject({
+    [DINGTALK]: 'enabled', [FEISHU]: 'installed', [WECOM]: 'missing', [TENCENT_DOCS]: 'missing',
+  })
 })
 
 it('reports a failed read, keeps a ready list visible while it reads again, and recovers on retry', async () => {
