@@ -11,17 +11,17 @@ type SwitchAnswer = { ok: true; value: ChangeResult } | Refused
 const NOTION = '@deepseek-ai/dsh-notion'
 const TENCENT_DOCS = '@deepseek-ai/dsh-tencent-docs'
 
-function bundle(name: string, installed: boolean, enabled: boolean): BundleInfo {
+function bundle(name: string, installed: boolean, enabled: boolean, fields: Partial<BundleInfo> = {}): BundleInfo {
   return {
     name, official: false, availability: installed ? 'profile' : 'missing', enabled, installed,
-    optional: false, removable: true, rows: [], overrides: [],
+    optional: false, removable: true, rows: [], overrides: [], ...fields,
   }
 }
 
-function shipped(name: string, enabled: boolean): BundleInfo {
+function shipped(name: string, enabled: boolean, fields: Partial<BundleInfo> = {}): BundleInfo {
   return {
     name, official: false, availability: 'installation', enabled, installed: false,
-    optional: false, removable: false, rows: [], overrides: [],
+    optional: false, removable: false, rows: [], overrides: [], ...fields,
   }
 }
 
@@ -78,6 +78,30 @@ it('reads installation-supplied connectors as installed or enabled, and keeps un
   await vi.waitFor(() => { expect(face.hooks.connectors.getSnapshot().status).toBe('ready') })
   expect(face.hooks.connectors.getSnapshot().connectors).toMatchObject({
     [DINGTALK]: 'enabled', [FEISHU]: 'installed', [WECOM]: 'missing', [TENCENT_DOCS]: 'missing',
+  })
+})
+
+it('reports readable bundles carrying a Host error as missing so no fake switch is shown', async () => {
+  const DINGTALK = '@deepseek-ai/dsh-dingtalk'
+  const FEISHU = '@deepseek-ai/dsh-feishu'
+  const NOTION = '@deepseek-ai/dsh-notion'
+  const TENCENT_DOCS = '@deepseek-ai/dsh-tencent-docs'
+  const WECOM = '@deepseek-ai/dsh-wecom'
+  const incompatible = { code: 'incompatible-version' } as const
+  const unsupported = { code: 'unsupported-platform' } as const
+  const { face } = bench(Promise.resolve({ ok: true, value: [
+    shipped(DINGTALK, true, { error: incompatible }),
+    shipped(FEISHU, false, { error: unsupported }),
+    bundle(NOTION, true, true, { error: incompatible }),
+    bundle(TENCENT_DOCS, true, false, { error: unsupported }),
+    { ...shipped(WECOM, true), availability: 'profile', installed: false, error: unsupported },
+    shipped('@deepseek-ai/dsh-linear', true),
+  ] }))
+  face.ensure()
+  await vi.waitFor(() => { expect(face.hooks.connectors.getSnapshot().status).toBe('ready') })
+  expect(face.hooks.connectors.getSnapshot().connectors).toMatchObject({
+    [DINGTALK]: 'missing', [FEISHU]: 'missing', [NOTION]: 'missing', [TENCENT_DOCS]: 'missing',
+    [WECOM]: 'missing', '@deepseek-ai/dsh-linear': 'enabled',
   })
 })
 

@@ -110,6 +110,7 @@ export class ConnectorsController {
 
 function statusOf(bundle: BundleInfo | undefined): ConnectorStatus {
   // Installation-supplied and runtime-resolved bundles are readable without a profile dependency, so `installed` is false.
-  if (bundle === undefined || bundle.availability === 'missing') return 'missing'
+  // A bundle the Host reports an error for cannot load or switch, so it stays missing rather than offering a fake switch.
+  if (bundle === undefined || bundle.availability === 'missing' || bundle.error !== undefined) return 'missing'
   return bundle.enabled ? 'enabled' : 'installed'
 }
