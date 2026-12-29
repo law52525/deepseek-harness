@@ -59,6 +59,62 @@ it('serializes mutations, rejects nesting and keeps the queue usable after failu
   expect(order).toEqual([1, 2])
 })
 
+it('lets work scheduled inside a transaction run after it settles', async () => {
+  const { hmr } = await fixture()
+  const after = Promise.withResolvers<undefined>()
+  await hmr.runExclusive(async () => {
+    setTimeout(() => {
+      hmr.runExclusive(async () => {}).then(() => { after.resolve(undefined) }, after.reject)
+    }, 0)
+  })
+  await after.promise
+})
+
+it('lets a timer scheduled by a failed transaction run after it settles', async () => {
+  const { hmr } = await fixture()
+  const after = Promise.withResolvers<undefined>()
+  const failed = hmr.runExclusive(async () => {
+    setTimeout(() => {
+      hmr.runExclusive(async () => {}).then(() => { after.resolve(undefined) }, after.reject)
+    }, 0)
+    throw new Error('transaction failed')
+  })
+  await expect(failed).rejects.toThrow('transaction failed')
+  await after.promise
+})
+
+it('does not treat a settled transaction context as reconciliation authority', async () => {
+  const { hmr } = await fixture()
+  const outcome = Promise.withResolvers<string>()
+  await hmr.runExclusive(async () => {
+    setTimeout(() => {
+      hmr.reconcileProfile().then(() => { outcome.resolve('resolved') },
+        (error: unknown) => { outcome.resolve(error instanceof Error ? error.message : String(error)) })
+    }, 0)
+  })
+  expect(await outcome.promise).toContain('must run inside runExclusive')
+})
+
+it('still rejects a scheduled call that overlaps its transaction', async () => {
+  const { hmr } = await fixture()
+  const entered = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  onTestFinished(() => { release.resolve(undefined) })
+  const scheduled = Promise.withResolvers<string>()
+  const running = hmr.runExclusive(async () => {
+    setTimeout(() => {
+      hmr.runExclusive(async () => {}).then(() => { scheduled.resolve('resolved') },
+        (error: unknown) => { scheduled.resolve(error instanceof Error ? error.message : String(error)) })
+    }, 0)
+    entered.resolve(undefined)
+    await release.promise
+  })
+  await entered.promise
+  expect(await scheduled.promise).toContain('cannot be nested')
+  release.resolve(undefined)
+  await running
+})
+
 it('holds configuration handlers behind configuration mutations', async () => {
   const { hmr, dir } = await fixture()
   const filename = join(dir, 'package.json')

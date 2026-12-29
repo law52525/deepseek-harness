@@ -167,12 +167,12 @@ async function removeAddon(manager: PluginManager, dir: string, trace: string[])
   expect(await manager.removeBundle('addon')).toMatchObject({ application: 'applied' })
 }
 
-function mockPnpm(dir: string, trace: string[], run: (args: readonly string[]) => void, exitCode = 0) {
+function mockPnpm(dir: string, trace: string[], run: (args: readonly string[]) => void, exitCode = 0, output?: string) {
   const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async (_context, args) => {
     trace.push(`pnpm:${String(args[0])}`)
     run(args)
     return {
-      exitCode, output: exitCode === 0 ? 'completed' : 'fixture install failed', truncated: false, logPath: join(dir, 'pnpm.log'),
+      exitCode, output: output ?? (exitCode === 0 ? 'completed' : 'fixture install failed'), truncated: false, logPath: join(dir, 'pnpm.log'),
     }
   })
   onTestFinished(() => { pnpm.mockRestore() })
@@ -385,8 +385,57 @@ it('refuses to overwrite an installed bundle, and installs another version once 
   expect(readFileSync(evaluationPath, 'utf8')).toBe('addon:1\naddon:2\n')
 })
 
+it('applies an installation scheduled inside an HMR transaction', async () => {
+  const { ctx, dir, trace, manager, evaluationPath } = await fixture({ installed: true })
+  const tarball = join(dir, '..', 'addon-2.tgz')
+  writeFileSync(tarball, '')
+  mockPnpm(dir, trace, () => { installFiles(dir, 2) })
+  const result = Promise.withResolvers<unknown>()
+  await ctx.hmr.runExclusive(async () => {
+    setTimeout(() => {
+      manager.installBundle(tarball, { enabled: true }).then(result.resolve, result.reject)
+    }, 0)
+  })
+  expect(await result.promise).toMatchObject({ application: 'applied', changed: true, bundle: 'addon', version: '2.0.0' })
+  expect(ctx.get('addonVersion')).toBe(2)
+  expect(readFileSync(evaluationPath, 'utf8')).toBe('addon:1\naddon:2\n')
+})
+
+it('redacts URL credentials from unexpected install failure logs', async () => {
+  const { ctx, dir, trace, manager } = await fixture()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  onTestFinished(() => { warn.mockRestore() })
+  mockPnpm(dir, trace, () => {}, 1,
+    'failed ssh://diag:diagsecret@example.com/addon.tgz?X-Amz-Signature=diagsecret&apikey=diagkey '
+    + 'git+ssh://g1:gsecret@example.com/x git://g2:g2secret@example.com/y')
+  expect(await manager.installBundle('https://user:secret@example.com/addon.tgz?token=abc&x=1', { enabled: true }))
+    .toMatchObject({ application: 'failed', changed: false, error: { code: 'operation-error' } })
+  const logged = JSON.stringify(warn.mock.calls)
+  expect(logged).not.toContain('secret')
+  expect(logged).not.toContain('token=abc')
+  expect(logged).not.toContain('diagsecret')
+  expect(logged).not.toContain('diagkey')
+  expect(logged).not.toContain('gsecret')
+  expect(logged).not.toContain('g2secret')
+  expect(logged).toContain('https://***@example.com/addon.tgz?token=***&x=1')
+  expect(logged).toContain('ssh://***@example.com/addon.tgz?X-Amz-Signature=***&apikey=***')
+  expect(logged).toContain('git+ssh://***@example.com/x')
+  expect(logged).toContain('git://***@example.com/y')
+})
+
+it('keeps the failed receipt when the diagnostic logger throws', async () => {
+  const { ctx, dir, trace, manager } = await fixture()
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => { throw new Error('logger down') })
+  onTestFinished(() => { warn.mockRestore() })
+  mockPnpm(dir, trace, () => {}, 1)
+  expect(await manager.installBundle('https://user:secret@example.com/addon.tgz', { enabled: true }))
+    .toMatchObject({ application: 'failed', changed: false, error: { code: 'operation-error' } })
+})
+
 it('reports the load error when a reinstalled version fails to load', async () => {
   const { ctx, dir, trace, manager, entry } = await fixture({ installed: true })
+  const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+  onTestFinished(() => { warn.mockRestore() })
   await removeAddon(manager, dir, trace)
   mockPnpm(dir, trace, () => {
     installFiles(dir, 2)
@@ -395,6 +444,8 @@ it('reports the load error when a reinstalled version fails to load', async () =
   const result = await manager.installBundle('addon@2', { enabled: true })
   expect(result).toMatchObject({ application: 'failed', changed: true, error: { code: 'operation-error',
     diagnostic: expect.stringMatching(/failed to import: .*'missing-lib'/u) as string } })
+  expect(warn).toHaveBeenCalledWith('plugin-manager %s failed for %s: %s', 'install', 'addon',
+    expect.stringMatching(/failed to import: .*'missing-lib'/u))
   expect(entry()?.fiber?.uid).toBeFalsy()
   expect(ctx.get('addonVersion')).toBeUndefined()
 })
