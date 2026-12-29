@@ -87,6 +87,58 @@ withoutAccountAccess('opens no account stream and registers no account surface w
   expect(c.ctx.get('accountSignIn')).toBeUndefined()
 }, 60_000)
 
+it('hides only the Account settings section when showSettingsSection is false and follows live changes', async ({ start, mock }) => {
+  vi.stubGlobal('dshDesktop', {})
+  const values = (show: boolean) => ({
+    version: 1, step: 'done', purpose: 'both', process: 'standard', completion: 'completed',
+    usage: 'detailed', developerTools: true, showSettingsSection: show,
+  })
+  const namespace = (
+    layers: { revision: number; value?: boolean; base?: boolean; user?: boolean | 'absent' },
+  ) => [{
+    ns: 'ui-settings-account', autoGenerate: false,
+    schema: JSON.parse(JSON.stringify(OnboardingConfig.toJSON())) as JsonValue,
+    value: values(layers.value ?? true) as JsonValue,
+    base: values(layers.base ?? false) as JsonValue,
+    user: (layers.user === 'absent' || layers.user === undefined ? {} : { showSettingsSection: layers.user }) as JsonValue,
+    applies: 'live' as const, secrets: [], revision: layers.revision,
+  }]
+  mock.remote.settings.describe.mockResolvedValue(ok({
+    writable: true, hasDocument: true, namespaces: namespace({ revision: 0, value: false, base: false, user: false }),
+  }))
+  const c = await start()
+  const section = () => c.ctx.slots.entries('settings.section').find(entry => entry.options.id === 'account')
+  mock.streams.push('account/watch', { type: 'snapshot', state: stored })
+  const actions = operations(c)
+  await vi.waitFor(() => { expect(actions.hooks.account.getSnapshot().view).toEqual(stored) })
+  await vi.waitFor(() => { expect(c.ctx.configForms.get('ui-settings-account').getSnapshot().status).toBe('ready') })
+  expect(section()).toBeUndefined()
+  expect(c.ctx.slots.entries('settings.launcher')).toHaveLength(1)
+  expect(c.ctx.slots.entries('settings.models.sign-in')).toHaveLength(1)
+  expect(c.ctx.slots.entries('settings.notice')).toHaveLength(1)
+  expect(quotaNoticeEntry(c)).toBeDefined()
+  expect(greetingEntry(c)).toBeDefined()
+  expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-onboarding')).toBe(true)
+  expect(c.ctx.get('accountSignIn')).toBeDefined()
+  const update = async (revision: number, layers: { value?: boolean; base?: boolean; user?: boolean | 'absent' }) => {
+    mock.remote.settings.describe.mockResolvedValue(ok({
+      writable: true, hasDocument: true, namespaces: namespace({ revision, ...layers }),
+    }))
+    mock.streams.push('$events', { type: 'emit', event: 'settings/document-updated', args: ['ui-settings-account', revision] })
+  }
+  // Explicit user override restores the section; omitting the switch falls back to the composition base layer.
+  await update(1, { value: true, base: false, user: true })
+  await vi.waitFor(() => { expect(section()).toBeDefined() })
+  expect(section()?.options.id).toBe('account')
+  await update(2, { value: true, base: false, user: 'absent' })
+  await vi.waitFor(() => { expect(section()).toBeUndefined() })
+  await update(3, { value: true, base: false, user: false })
+  await vi.waitFor(() => { expect(section()).toBeUndefined() })
+  await update(4, { value: true, base: true, user: 'absent' })
+  await vi.waitFor(() => { expect(section()).toBeDefined() })
+  expect(c.ctx.slots.entries('settings.launcher')).toHaveLength(1)
+}, 60_000)
+
 it('lets other plugins open sign-in from a click and withdraws the entry on unload', async ({ start, mock }) => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const c = await start()

@@ -900,6 +900,8 @@ export interface Config extends ContactConfig {
   usage: Volatile<'compact' | 'detailed'>
   /** Selected developer-tool visibility. */
   developerTools: Volatile<boolean>
+  /** Whether the official Account settings section registers; false hides only that entry. */
+  showSettingsSection: Volatile<boolean>
 }
 
 /** Questionnaire destination shared by Host and Client. */

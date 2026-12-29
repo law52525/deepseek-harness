@@ -40,6 +40,17 @@ export type { AccountSnapshot } from './AccountSection.tsx'
 export type { AccountKey } from './locales.ts'
 export type { AccountUi, AccountUiState, AccountNotificationsOwnerProps } from './account-ui.ts'
 
+interface AccountHostSettings extends OnboardingSettings {
+  /** Whether the official Account settings section is registered; absent defaults to visible. */
+  showSettingsSection?: boolean
+}
+
+function settingsSwitch(layer: unknown): boolean | undefined {
+  if (typeof layer !== 'object' || layer === null) return undefined
+  const value: unknown = Reflect.get(layer, 'showSettingsSection')
+  return typeof value === 'boolean' ? value : undefined
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'settings.account': AccountKey }
 }
@@ -340,9 +351,16 @@ export function apply(ctx: Context): void {
     children: { 'settings.launcher.notifications': { kind: 'single', scope: 'root' } },
   }, AccountNotices)))
   ctx.remoteAccess.whenAccess('account/watch', () => ctx.slots.inject('settings.section', () => {
+    const accountSettings = ctx.configForms.get<AccountHostSettings>(DESKTOP_ONBOARDING_NAMESPACE)
     let unregister: (() => void) | undefined
     const update = () => {
-      if (snapshot.view?.status === 'credential-stored') {
+      const form = accountSettings.getSnapshot()
+      // A profile override replaces its row config; an omitted switch keeps the composition layer's choice.
+      const sectionSwitch = form.status !== 'ready'
+        ? true
+        : settingsSwitch(form.user) ?? settingsSwitch(form.base) ?? form.value?.showSettingsSection
+      const visible = snapshot.view?.status === 'credential-stored' && sectionSwitch !== false
+      if (visible) {
         unregister ??= ctx.slots.register({
           name: 'settings.section', id: 'account', order: -10, label: () => t('nav'),
           locale: 'settings.account', inject: () => operations,
@@ -353,7 +371,8 @@ export function apply(ctx: Context): void {
       }
     }
     listeners.add(update)
+    const unsubscribeSettings = accountSettings.subscribe(update)
     update()
-    return () => { listeners.delete(update); unregister?.() }
+    return () => { listeners.delete(update); unsubscribeSettings(); unregister?.() }
   }))
 }

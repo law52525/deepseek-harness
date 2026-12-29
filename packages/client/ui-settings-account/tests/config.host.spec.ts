@@ -36,3 +36,12 @@ it('hides the generated account form and releases its policy on disposal', async
   await fiber.dispose()
   expect(release).toHaveBeenCalledOnce()
 })
+
+it('defaults the settings section switch to visible and accepts an explicit false opt-out', () => {
+  const defaults: { showSettingsSection?: { get(): boolean } } = Config({})
+  expect(defaults.showSettingsSection?.get()).toBe(true)
+  const hidden: { showSettingsSection?: { get(): boolean } } = Config({ showSettingsSection: false })
+  expect(hidden.showSettingsSection?.get()).toBe(false)
+  const shown: { showSettingsSection?: { get(): boolean } } = Config({ showSettingsSection: true })
+  expect(shown.showSettingsSection?.get()).toBe(true)
+})

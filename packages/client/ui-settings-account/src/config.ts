@@ -20,6 +20,8 @@ export interface Config extends ContactConfig {
   usage: Volatile<'compact' | 'detailed'>
   /** Selected developer-tool visibility. */
   developerTools: Volatile<boolean>
+  /** Whether the official Account settings section registers; false hides only that entry. */
+  showSettingsSection: Volatile<boolean>
 }
 
 /** Configuration projected through the account plugin's shared form. */
@@ -33,4 +35,5 @@ export const Config = z.object({
   completion: OnboardingSettingsFields.completion.volatile(),
   usage: OnboardingSettingsFields.usage.volatile(),
   developerTools: OnboardingSettingsFields.developerTools.volatile(),
+  showSettingsSection: z.boolean().default(true).volatile(),
 })
