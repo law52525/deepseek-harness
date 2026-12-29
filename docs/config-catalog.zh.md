@@ -344,6 +344,17 @@ export interface Config {
   documentsDirectory?: string
   /** Maximum duration of the operating system's Documents lookup. */
   documentsLookupTimeoutMs?: number
+  /**
+   * Single-segment folder name under Documents for first-use Workspaces.
+   * Default `deepseek-harness`. Rejected when blank, `.`, `..`, or a path.
+   */
+  productDirectory?: string
+  /**
+   * Create the default Workspace even when Sessions already exist. Default
+   * false keeps the official empty-history requirement; a product overlay that
+   * initializes the Workspace after sign-in sets true.
+   */
+  firstUseAllowExistingSessions?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-workspace-controller -->
