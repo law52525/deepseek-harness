@@ -209,6 +209,8 @@ export interface ApprovalCardInput {
   requestKey: string
   /** Localized question describing the requested operation. */
   title: string
+  /** Render {@link title} as compact Markdown instead of a plain headline; absent keeps a plain headline. */
+  titleMarkdown?: boolean
   /** Localized scope or consequence of the decision. */
   description?: string
   /** Caller-localized warning label and explanation, with paragraphs separated by blank lines (`\n\n`). */

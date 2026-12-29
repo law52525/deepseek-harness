@@ -1,10 +1,11 @@
 /** Shared approval presentation; each caller retains its decision policy and answer channel. */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Checkbox, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Button, Checkbox, MarkdownText, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from './contract/slots.ts'
 import css from './ApprovalPanel.module.css'
 import { ApprovalWarning } from './ApprovalWarning.tsx'
+import { approvalMarkdownLabels } from './markdown-labels.ts'
 
 /**
  * Render one decision with caller-owned actions and an optional remember toggle.
@@ -16,7 +17,11 @@ export function ApprovalCard(props: FactoryComponentPropsOf<'conversation.approv
 }
 
 function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card'>) {
-  const { requestKey, title, description, subject, warning, allowLabel, canAnswer, onAllow, onReject, remember, rejectCountdown, t } = props
+  const {
+    requestKey, title, titleMarkdown, description, subject, warning, allowLabel, canAnswer, onAllow, onReject,
+    remember, rejectCountdown, t,
+  } = props
+  const markdownLabels = useMemo(() => approvalMarkdownLabels(t), [t])
   const detail = props.callId === undefined ? null : props.renderSlot('conversation.approval.detail', { callId: props.callId })
   const Portal = props.useDocumentPortal()
   const [answered, setAnswered] = useState(false)
@@ -87,7 +92,9 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
             <strong>{subject.name}</strong>
           </div>}
           <div className={css.heading}>
-            <div className={css.headline}>{title}</div>
+            {titleMarkdown === true
+              ? <MarkdownText text={title} labels={markdownLabels} variant="compact" />
+              : <div className={css.headline}>{title}</div>}
             {warning !== undefined && <ApprovalWarning warning={warning} Portal={Portal} />}
           </div>
           {description !== undefined && <p className={css.description}>{description}</p>}
