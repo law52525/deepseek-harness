@@ -1488,10 +1488,9 @@ export class PluginManager extends TypertRemoteService {
               const target = result.bundle ?? request.target
               try {
                 /* v8 ignore next -- operation-error always carries a string diagnostic */
-                const diagnostic = result.error.diagnostic ?? ''
                 this.ownerContext.logger.warn('plugin-manager %s failed for %s: %s', reason,
-                  redactPackageSpec(String(target)), redactPackageSpec(diagnostic))
-              } catch {
+                  redactPackageSpec(String(target)), redactPackageSpec(result.error.diagnostic ?? ''))
+              } catch (_ignored: unknown) {
                 // Diagnostics must never turn the failed change into a rejected call.
               }
             }
