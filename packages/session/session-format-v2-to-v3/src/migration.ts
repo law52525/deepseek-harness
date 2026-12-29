@@ -4,6 +4,11 @@ import { createHash } from 'node:crypto'
 import { SessionFormatError, SessionFormatUnsupportedMigrationError, defineSessionFormatMigration, sessionFormatCount } from '@deepseek-ai/dsh-session-format'
 import type { SessionFormatEvent, SessionFormatEventRun, SessionFormatJsonObject, SessionFormatJsonValue, SessionFormatMigrationContext, SessionFormatMigrationStage, SessionFormatMigrationStageInput } from '@deepseek-ai/dsh-session-format'
 import { assertReleasedV2Header } from '@deepseek-ai/dsh-session-format-v1-to-v2'
+import {
+  V2_VACANT_TOOL_NAME_REWRITE,
+  rewriteReleasedVacantToolNames,
+  unifyReleasedVacantSettledToolNames,
+} from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import { assertEvent, canonicalizeTransformedEvent, record, SURFACE_TYPES } from './payload.ts'
 import { remapEvent } from './references.ts'
 import { assertReleasedV3Header } from './validation.ts'
@@ -43,6 +48,10 @@ class ReleasedV2ToV3Stage implements SessionFormatMigrationStage {
 
   transformEvent(event: SessionFormatEvent, context: SessionFormatMigrationContext): void {
     if (event.seq !== this.mapping.length) throw new SessionFormatError('format v2 source events must be dense')
+    event = rewriteReleasedVacantToolNames(event, V2_VACANT_TOOL_NAME_REWRITE)
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'tool/call') {
+      event = unifyReleasedVacantSettledToolNames(event, V2_VACANT_TOOL_NAME_REWRITE)
+    }
     assertEvent(event, 2)
     this.observeMessageIds(event)
     let source = event
