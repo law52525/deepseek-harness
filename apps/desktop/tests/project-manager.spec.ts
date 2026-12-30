@@ -39,6 +39,7 @@ function setup(): { root: string; manager: DesktopProjectManager } {
   return { root, manager: new DesktopProjectManager(resolveDesktopPaths(join(root, '.dsh')), { dsh }) }
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -390,4 +391,203 @@ it('adds the Desktop bundle to an existing profile before third-party overrides 
   expect(readProfileManifest('test', root).dsh?.profile?.bundles).toEqual([
     '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-desktop-host', 'third-party',
   ])
+})
+
+describe('v5 product extra bundle backfill', () => {
+  const V5_EXTRAS = '@deepseek-ai/dsh-client-ui-connectors,@deepseek-ai/dsh-dingtalk,dsh-wandox'
+  const PRODUCT_MARKER = '.desktop-product-bundles.json'
+  const provided = (profile: string): string[] => {
+    const marker = JSON.parse(readFileSync(join(profile, PRODUCT_MARKER), 'utf8')) as { provided: string[] }
+    return marker.provided
+  }
+  const bundlesOf = (profile: string): string[] =>
+    readProfileManifest('test', profile).dsh?.profile?.bundles ?? []
+  const writeManifest = (profile: string, value: unknown): void => {
+    writeFileSync(join(profile, 'package.json'), `${JSON.stringify(value, undefined, 2)}\n`)
+  }
+
+  it('keeps the fresh profile bundle order and records the provided extras', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', V5_EXTRAS)
+    const { manager } = setup()
+    await manager.applyRelease()
+    expect(bundlesOf(manager.paths.profile)).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-desktop-host',
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+    ])
+    expect(provided(manager.paths.profile)).toEqual([
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+    ])
+  })
+
+  it('backfills missing v5 extras into a v4 profile before dsh-wandox without touching other state', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', V5_EXTRAS)
+    const { manager } = setup()
+    const profile = manager.paths.profile
+    mkdirSync(profile, { recursive: true })
+    writeManifest(profile, {
+      name: 'dsh-profile-desktop',
+      private: true,
+      dependencies: { thirdParty: '1.0.0' },
+      customField: { keep: true },
+      dsh: {
+        profile: {
+          bundles: [
+            '@deepseek-ai/dsh-base',
+            '@deepseek-ai/dsh-web-app',
+            '@deepseek-ai/dsh-desktop-host',
+            'dsh-wandox',
+            'third-party',
+          ],
+        },
+      },
+    })
+    const patch = '# user patch\n[]\n'
+    writeFileSync(join(profile, 'cordis.patch.yml'), patch)
+
+    await manager.applyRelease()
+
+    expect(bundlesOf(profile)).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-desktop-host',
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+      'third-party',
+    ])
+    const manifest = readProfileManifest('test', profile) as Record<string, unknown>
+    expect(manifest.dependencies).toEqual({ thirdParty: '1.0.0' })
+    expect(manifest.customField).toEqual({ keep: true })
+    expect(manifest.managedBy).toBe('desktop-app')
+    expect(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+    expect(provided(profile)).toEqual([
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+    ])
+
+    const manifestAfterFirstRun = readFileSync(join(profile, 'package.json'), 'utf8')
+    const markerAfterFirstRun = readFileSync(join(profile, PRODUCT_MARKER), 'utf8')
+    await manager.applyRelease()
+    expect(readFileSync(join(profile, 'package.json'), 'utf8')).toBe(manifestAfterFirstRun)
+    expect(readFileSync(join(profile, PRODUCT_MARKER), 'utf8')).toBe(markerAfterFirstRun)
+  })
+
+  it('does not restore a provided product bundle after the user removes it', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', V5_EXTRAS)
+    const { manager } = setup()
+    await manager.applyRelease()
+    const profile = manager.paths.profile
+    const manifest = readProfileManifest('test', profile)
+    writeManifest(profile, {
+      ...manifest,
+      dsh: {
+        ...manifest.dsh,
+        profile: {
+          ...manifest.dsh?.profile,
+          bundles: (manifest.dsh?.profile?.bundles ?? [])
+            .filter(name => name !== '@deepseek-ai/dsh-client-ui-connectors'),
+        },
+      },
+    })
+    await manager.applyRelease()
+    expect(bundlesOf(profile)).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-desktop-host',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+    ])
+  })
+
+  it('adds a newly introduced extra once and never re-adds it after removal', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', V5_EXTRAS)
+    const { manager } = setup()
+    await manager.applyRelease()
+    const profile = manager.paths.profile
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', `${V5_EXTRAS},future-bundle`)
+    await manager.applyRelease()
+    expect(bundlesOf(profile)).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-desktop-host',
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+      'future-bundle',
+    ])
+    expect(provided(profile)).toEqual([
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+      'future-bundle',
+    ])
+    const manifest = readProfileManifest('test', profile)
+    writeManifest(profile, {
+      ...manifest,
+      dsh: {
+        ...manifest.dsh,
+        profile: {
+          ...manifest.dsh?.profile,
+          bundles: (manifest.dsh?.profile?.bundles ?? []).filter(name => name !== 'future-bundle'),
+        },
+      },
+    })
+    await manager.applyRelease()
+    expect(bundlesOf(profile)).not.toContain('future-bundle')
+  })
+
+  it('rewrites an unreadable marker without failing startup and keeps removal durable afterwards', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', V5_EXTRAS)
+    const { manager } = setup()
+    await manager.applyRelease()
+    const profile = manager.paths.profile
+    const manifest = readProfileManifest('test', profile)
+    const withoutConnectors = (manifest.dsh?.profile?.bundles ?? [])
+      .filter(name => name !== '@deepseek-ai/dsh-client-ui-connectors')
+    writeManifest(profile, {
+      ...manifest,
+      dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: withoutConnectors } },
+    })
+    writeFileSync(join(profile, PRODUCT_MARKER), '{broken')
+    await expect(manager.applyRelease()).resolves.toBeUndefined()
+    expect(bundlesOf(profile)).toContain('@deepseek-ai/dsh-client-ui-connectors')
+    expect(provided(profile)).toEqual([
+      '@deepseek-ai/dsh-client-ui-connectors',
+      '@deepseek-ai/dsh-dingtalk',
+      'dsh-wandox',
+    ])
+    const updated = readProfileManifest('test', profile)
+    writeManifest(profile, {
+      ...updated,
+      dsh: {
+        ...updated.dsh,
+        profile: {
+          ...updated.dsh?.profile,
+          bundles: (updated.dsh?.profile?.bundles ?? [])
+            .filter(name => name !== '@deepseek-ai/dsh-client-ui-connectors'),
+        },
+      },
+    })
+    await manager.applyRelease()
+    expect(bundlesOf(profile)).not.toContain('@deepseek-ai/dsh-client-ui-connectors')
+  })
+
+  it('writes an empty provided marker when no extra bundles are configured', async () => {
+    vi.stubEnv('DSH_DESKTOP_EXTRA_BUNDLES', '')
+    const { manager } = setup()
+    await manager.applyRelease()
+    expect(provided(manager.paths.profile)).toEqual([])
+    expect(bundlesOf(manager.paths.profile)).toEqual([
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      '@deepseek-ai/dsh-desktop-host',
+    ])
+  })
 })

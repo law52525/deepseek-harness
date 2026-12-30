@@ -9,6 +9,7 @@ import {
   realpathSync,
   closeSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
   writeSync,
@@ -36,6 +37,7 @@ import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-offici
 const PROJECT_NAME = '@deepseek-ai/dsh-desktop-runtime'
 const DSH_PACKAGE = '@deepseek-ai/dsh'
 const CORE_BUILD_PACKAGE = '@deepseek-ai/dsh-subprocess-local'
+const PRODUCT_BUNDLES_MARKER = '.desktop-product-bundles.json'
 const WEB_PROFILE = PROFILE_TEMPLATES.web as ProfileTemplate
 const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, DESKTOP_HOST_PACKAGE]
 
@@ -51,6 +53,62 @@ export function resolveProductBundles(extra: readonly string[] = resolveDesktopE
 const WORKSPACE_SETTINGS = 'nodeLinker: hoisted\nautoInstallPeers: false\n'
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, undefined, 2)}\n`, { mode: 0o600 })
+}
+
+/** Read product bundles already offered to a profile; a missing or unreadable marker reports none. */
+function readProductBundlesMarker(projectDir: string): string[] | undefined {
+  const path = join(projectDir, PRODUCT_BUNDLES_MARKER)
+  if (!existsSync(path)) return undefined
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const provided = (parsed as { provided?: unknown }).provided
+    if (!Array.isArray(provided) || !provided.every(name => typeof name === 'string')) return undefined
+    return provided
+  } catch {
+    // Corrupt marker JSON must not block launch; it is treated as absent and rewritten from current extras.
+    return undefined
+  }
+}
+
+/** Atomically record the product bundles already offered to a profile. */
+function writeProductBundlesMarker(projectDir: string, provided: readonly string[]): void {
+  const path = join(projectDir, PRODUCT_BUNDLES_MARKER)
+  const temporary = `${path}.${String(process.pid)}.tmp`
+  writeFileSync(temporary, `${JSON.stringify({ provided }, undefined, 2)}\n`, { mode: 0o600 })
+  renameSync(temporary, path)
+}
+
+/**
+ * Insert missing product extra bundles into an existing selection without reordering user entries:
+ * each default sits before the first later product bundle, or after the last earlier product bundle.
+ */
+function insertProductExtras(
+  bundles: readonly string[],
+  missing: readonly string[],
+  productBundles: readonly string[],
+): string[] {
+  const rank = new Map(productBundles.map((name, index) => [name, index]))
+  const result = [...bundles]
+  for (const name of missing) {
+    const order = rank.get(name)
+    if (order === undefined) continue
+    const later = result.findIndex((candidate) => {
+      const candidateOrder = rank.get(candidate)
+      return candidateOrder !== undefined && candidateOrder > order
+    })
+    if (later >= 0) {
+      result.splice(later, 0, name)
+      continue
+    }
+    let earlier = -1
+    for (const [position, candidate] of result.entries()) {
+      const candidateOrder = rank.get(candidate)
+      if (candidateOrder !== undefined && candidateOrder < order) earlier = position
+    }
+    result.splice(earlier + 1, 0, name)
+  }
+  return result
 }
 
 function workspaceFile(overrides: Readonly<Record<string, string>> = {}): string {
@@ -192,16 +250,29 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
   writeFileSync(join(projectDir, 'pnpm-workspace.yaml'), workspaceFile(), { mode: 0o600 })
 }
 
-/** Initialize the desktop profile, retain its private bundle in existing compositions, and mark it as Desktop-managed. */
+/** Initialize the desktop profile, retain its private bundle, backfill new product extras once, and mark it Desktop-managed. */
 export function createPluginProfile(projectDir: string): void {
-  initProfile(projectDir, resolveProductBundles())
+  const extras = resolveDesktopExtraBundles()
+  const productBundles = resolveProductBundles(extras)
+  initProfile(projectDir, productBundles)
   const manifest = readProfileManifest('dsh', projectDir)
-  const bundles = manifest.dsh?.profile?.bundles ?? []
+  let bundles = manifest.dsh?.profile?.bundles ?? []
+  let changed = false
   if (!bundles.includes(DESKTOP_HOST_PACKAGE)) {
     const hostIndex = bundles.findLastIndex(name => WEB_PROFILE.bundles.includes(name)) + 1
-    writeProfileBundles(projectDir, manifest, [
-      ...bundles.slice(0, hostIndex), DESKTOP_HOST_PACKAGE, ...bundles.slice(hostIndex),
-    ])
+    bundles = [...bundles.slice(0, hostIndex), DESKTOP_HOST_PACKAGE, ...bundles.slice(hostIndex)]
+    changed = true
+  }
+  const marker = readProductBundlesMarker(projectDir)
+  const provided = new Set(marker ?? [])
+  const missing = extras.filter(name => !provided.has(name) && !bundles.includes(name))
+  if (missing.length > 0) {
+    bundles = insertProductExtras(bundles, missing, productBundles)
+    changed = true
+  }
+  if (changed) writeProfileBundles(projectDir, manifest, bundles)
+  if (marker === undefined || extras.some(name => !provided.has(name))) {
+    writeProductBundlesMarker(projectDir, [...new Set([...(marker ?? []), ...extras])])
   }
   ensureDesktopManagedProfileMark(projectDir)
 }
