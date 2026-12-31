@@ -37,5 +37,10 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  modelPolicies:
+                    - provider: wandox
+                      model: deepseek-flash
+                      thresholdRatio: 0.7
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
